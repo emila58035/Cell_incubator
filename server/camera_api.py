@@ -167,9 +167,10 @@ class CameraAPI:
             "enabled": self.schedule_enabled,
             "interval_s": self.interval_s,
             "next_capture_at": (
-                self.wall_clock() + max(0, self.next_due - self.monotonic())
+                self.wall_clock() + self.next_due - self.monotonic()
                 if self.next_due is not None else None
             ),
+            "scheduler_running": self.worker is not None and not self.worker.done(),
         }
 
     async def update_schedule(self, payload: ScheduleUpdate) -> dict[str, Any]:
@@ -196,14 +197,33 @@ class CameraAPI:
             latest = conn.execute(
                 "SELECT * FROM camera_captures ORDER BY created_at DESC, task_id DESC LIMIT 1"
             ).fetchone()
+            recent = {}
+            for source in ("manual", "scheduled"):
+                row = conn.execute(
+                    "SELECT * FROM camera_captures WHERE source = ? "
+                    "ORDER BY created_at DESC, task_id DESC LIMIT 1", (source,),
+                ).fetchone()
+                recent[source] = dict(row) if row else None
+            last_success = conn.execute(
+                "SELECT finished_at FROM camera_captures WHERE source = 'scheduled' AND status = 'completed' "
+                "ORDER BY finished_at DESC LIMIT 1"
+            ).fetchone()
+            active = conn.execute(
+                "SELECT * FROM camera_captures WHERE task_id = ?", (self.active_task_id,),
+            ).fetchone()
         return {
+            "server_ts": self.wall_clock(),
             "device_id": self.device_id,
             "online": self.online(),
             "ready": self.online() and self.ready,
             "busy": self.device_busy or self.active_task_id is not None,
             "current_task_id": self.active_task_id,
+            "current_task": dict(active) if active else None,
             "schedule": await self.schedule(),
             "latest_task": dict(latest) if latest else None,
+            "latest_manual_task": recent["manual"],
+            "latest_scheduled_task": recent["scheduled"],
+            "last_scheduled_success_at": last_success["finished_at"] if last_success else None,
         }
 
     async def task(self, task_id: str) -> dict[str, Any]:

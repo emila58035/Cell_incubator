@@ -133,9 +133,20 @@ def main() -> None:
                 page.wait_for_function("state.initialized")
                 page.locator("#interval").fill("300")
                 page.locator("#enabled").check()
+                check("unsaved schedule changes are explicit", page.locator("#scheduleDirty").inner_text() == "有未保存的修改" and page.locator("#saveSchedule").inner_text() == "开启定时拍照")
+                page.evaluate("refresh()")
+                check("polling preserves unsaved interval and switch", page.locator("#interval").input_value() == "300" and page.locator("#enabled").is_checked())
                 page.locator("#saveSchedule").click()
                 page.wait_for_function("!state.scheduleDirty && document.getElementById('message').textContent === '定时配置已保存'")
                 check("browser saves interval schedule", api("GET", "/schedule")["interval_s"] == 300)
+                check("offline scheduled attempt stays in its own card", "相机离线" in page.locator("#scheduledTaskStatus").inner_text() and page.locator("#taskStatus").inner_text() == "完成")
+                page.locator("#intervalPreset").select_option("60")
+                check("interval preset fills seconds", page.locator("#interval").input_value() == "60")
+                page.locator("#interval").fill("75")
+                check("custom seconds select custom preset", page.locator("#intervalPreset").input_value() == "custom")
+                page.reload()
+                page.wait_for_function("state.initialized")
+                check("reload restores each capture source independently", page.locator("#taskStatus").inner_text() == "完成" and "已跳过" in page.locator("#scheduledTaskStatus").inner_text() and page.locator("#scheduleStatus").inner_text() == "已启用")
                 api("PUT", "/schedule", {"enabled":False,"interval_s":300})
                 image_path = root / "simulated.png"
                 image_path.write_bytes(PNG)
@@ -149,13 +160,53 @@ def main() -> None:
                 page.locator("#capture").click()
                 page.wait_for_function("document.getElementById('taskStatus').textContent.includes('完成') && state.latest.captured_at > 2000")
                 check("browser manual capture completes through simulator", api("GET", "/photos")["total"] == 13)
+                check("manual capture completion marks all progress steps", page.locator("#captureSteps .done").count() == 4)
+                api("PUT", "/schedule", {"enabled":True,"interval_s":30})
+                page.wait_for_function("document.getElementById('scheduledSuccess').textContent !== '最近成功：暂无'")
+                with closing(sqlite3.connect(root / "data.db")) as conn, conn:
+                    conn.execute("INSERT INTO camera_captures VALUES ('busy-attempt', 'camera-001', 'scheduled', 'skipped', ?, ?, 'camera_busy')", (api("GET", "/status")["server_ts"] + 1,) * 2)
+                page.wait_for_function("document.getElementById('scheduledTaskStatus').textContent.includes('设备忙')")
+                current = api("GET", "/status")
+                check("scheduled skip retains previous success and manual result", current["latest_scheduled_task"]["status"] == "skipped" and current["last_scheduled_success_at"] is not None and current["latest_manual_task"]["status"] == "completed" and page.locator("#taskStatus").inner_text() == "完成")
+                initial_countdown = page.locator("#nextCapture").inner_text()
+                page.wait_for_function("initial => document.getElementById('nextCapture').textContent !== initial", arg=initial_countdown)
+                check("countdown ticks without waiting for a new capture", "距离下次尝试" in page.locator("#nextCapture").inner_text())
+
+                # Simulate delayed/stopped scheduling and capture stages using real status payloads.
+                fixture = api("GET", "/status")
+                page.route("**/api/v1/camera/status", lambda route: route.fulfill(json=fixture))
+                def fixture_refresh():
+                    page.wait_for_function("!state.refreshing")
+                    page.evaluate("refresh()")
+                fixture["schedule"]["next_capture_at"] = fixture["server_ts"] - 10
+                fixture_refresh()
+                check("overdue schedule is explicit instead of moving forward", page.locator("#nextCapture").inner_text() == "已超时，等待调度" and page.locator("#scheduleStatus").inner_text() == "调度延迟")
+                fixture["schedule"]["scheduler_running"] = False
+                fixture_refresh()
+                check("stopped scheduler has a distinct error state", page.locator("#scheduleStatus").inner_text() == "调度异常" and page.locator("#nextCapture").inner_text() == "定时调度已停止")
+                fixture["busy"] = True
+                fixture["current_task"] = dict(fixture["latest_manual_task"])
+                for index, stage in enumerate(("pending", "capturing", "uploading")):
+                    fixture["current_task"]["status"] = stage
+                    fixture["latest_manual_task"] = fixture["current_task"]
+                    fixture_refresh()
+                    check("manual progress reflects " + stage, page.locator("#capture").is_disabled() and page.locator("#captureSteps li").nth(index).get_attribute("aria-current") == "step")
+                page.unroute("**/api/v1/camera/status")
+                page.wait_for_function("!state.refreshing")
+                page.evaluate("refresh()")
                 page.locator("#latestButton").click()
                 page.wait_for_function("state.image !== null")
                 check("detail shows missing environment explicitly", page.locator("#environment").inner_text() == "无对应环境数据")
                 page.locator("#closeDetail").click()
+                page.evaluate("scrollTo(0,0)")
                 if args.output:
                     args.output.mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=str(args.output / "camera-desktop-light.png"), full_page=True)
+                page.evaluate("theme('dark')")
+                if args.output:
                     page.screenshot(path=str(args.output / "camera-desktop.png"), full_page=True)
+                    controls = page.locator(".controls").bounding_box()
+                    page.screenshot(path=str(args.output / "camera-controls.png"), clip={"x":0,"y":0,"width":1280,"height":controls["y"] + controls["height"] + 16})
                 page.set_viewport_size({"width":390,"height":844})
                 check("mobile page has no horizontal overflow", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                 if args.output:
