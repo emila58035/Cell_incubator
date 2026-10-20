@@ -16,8 +16,11 @@ void FanController::begin(SystemState &state) {
 }
 
 void FanController::update(const SystemState &state) {
-  const uint32_t duty = map(state.fanEnabled ? state.fanPower : 0,
-                            0, 100, 0, Config::FanPwmMaximum);
+  const uint8_t controlPower = state.fanEnabled ? state.fanPower : 0;
+  const uint32_t pwmPercent = controlPower == 0
+                                  ? 0
+                                  : map(controlPower, 1, 100, 60, 100);
+  const uint32_t duty = map(pwmPercent, 0, 100, 0, Config::FanPwmMaximum);
   ledcWrite(Config::FanOutputPin, Config::FanOutputActiveLow
                                     ? Config::FanPwmMaximum - duty : duty);
 }
