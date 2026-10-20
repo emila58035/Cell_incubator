@@ -7,10 +7,10 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from usb_capture import CaptureError, capture_photo
+from usb_capture import CaptureError, capture_once, capture_photo
 
 
 FAKE_CV2 = '''
@@ -42,6 +42,7 @@ class VideoCapture:
             return False, None
         if MODE == "empty_frame":
             return True, None
+        time.sleep(0.05)
         return True, object()
 
     def release(self):
@@ -82,7 +83,25 @@ class CaptureTests(unittest.TestCase):
         self.assertLessEqual(before, captured_at)
         self.assertLessEqual(captured_at, time.time())
         self.assertTrue(self.output.read_bytes())
-        self.assertEqual(self.log.read_text().splitlines(), ["open:2", "read", "write", "release"])
+        events = self.log.read_text().splitlines()
+        self.assertEqual(events[0], "open:2")
+        self.assertEqual(events[-2:], ["write", "release"])
+        self.assertGreater(len(events[1:-2]), 1)
+        self.assertTrue(all(event == "read" for event in events[1:-2]))
+        self.assertGreaterEqual(captured_at - before, 2)
+
+    def test_discards_warmup_frames_and_saves_settled_frame(self):
+        cv2 = MagicMock()
+        camera = cv2.VideoCapture.return_value
+        frames = [object(), object(), object()]
+        camera.read.side_effect = [(True, frame) for frame in frames]
+        with patch.dict(sys.modules, {"cv2": cv2}), \
+                patch("usb_capture.time.monotonic", side_effect=[10, 10.5, 11.5, 12]), \
+                patch("usb_capture.time.time", return_value=1234):
+            self.assertEqual(capture_once(self.output), 1234)
+        self.assertEqual(camera.read.call_count, 3)
+        cv2.imwrite.assert_called_once_with(str(self.output), frames[-1])
+        camera.release.assert_called_once_with()
 
     def test_device_and_encoding_failures_release_and_remove_partial_file(self):
         cases = {

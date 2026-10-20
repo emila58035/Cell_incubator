@@ -336,6 +336,7 @@ class ClientTests(unittest.TestCase):
                     self.assertIn("timed out", state["reason"])
                     await wait_for(self.ready)
                     os.environ["CAMERA_TEST_GATE"] = ""
+                    camera.capture_timeout = 30
                     task_id = await self.start_capture()
                     await self.terminal(task_id, "completed")
                     await wait_for(self.ready)

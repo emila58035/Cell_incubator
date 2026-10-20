@@ -21,9 +21,14 @@ def capture_once(output, device=0):
     try:
         if not camera.isOpened():
             raise CaptureError("cannot open USB camera")
-        ok, frame = camera.read()
-        if not ok or frame is None:
-            raise CaptureError("cannot read USB camera frame")
+        # Keep frames flowing while auto exposure and white balance settle.
+        warmup_until = time.monotonic() + 2.0
+        while True:
+            ok, frame = camera.read()
+            if not ok or frame is None:
+                raise CaptureError("cannot read USB camera frame")
+            if time.monotonic() >= warmup_until:
+                break
         captured_at = time.time()
         if not cv2.imwrite(str(output), frame):
             raise CaptureError("cannot write JPEG image")
