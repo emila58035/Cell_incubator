@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "Config.h"
+#include "Co2PulseTest.h"
 #include "ValveController.h"
 
 TestSerial Serial;
@@ -93,5 +94,41 @@ int main() {
     expect(!f.state.valveOpen, "close short pulse across clock rollover");
   }
 
-  std::cout << "PASS: valve pulse timing, band changes, stop conditions, rollover\n";
+  {
+    Fixture f;
+    Co2PulseTest test;
+    test.begin(f.state);
+    test.update(30000, f.state);
+    expect(!f.state.valveOpen && !f.state.valveEnabled, "test must not auto-inject");
+    f.state.co2Valid = false;
+    Serial.input = "p";
+    test.update(30001, f.state);
+    expect(!f.state.valveOpen, "test must reject invalid readings");
+    f.state.co2Valid = true;
+    Serial.input = "p";
+    test.update(40000, f.state);
+    expect(f.state.valveOpen && valveLevel == HIGH, "test pulse needs command");
+    test.update(40499, f.state);
+    expect(f.state.valveOpen, "test pulse must last 500 ms");
+    test.update(40500, f.state);
+    expect(!f.state.valveOpen && valveLevel == LOW, "test pulse must close");
+    Serial.input = "p";
+    test.update(50000, f.state);
+    expect(!f.state.valveOpen, "test must reject a second pulse");
+  }
+  {
+    Fixture f;
+    Co2PulseTest test;
+    test.begin(f.state);
+    Serial.input = "p";
+    test.update(10000, f.state);
+    Serial.input = "x";
+    test.update(10001, f.state);
+    expect(!f.state.valveOpen && valveLevel == LOW, "test abort must close valve");
+    Serial.input = "p";
+    test.update(20000, f.state);
+    expect(!f.state.valveOpen, "abort must not rearm the test");
+  }
+
+  std::cout << "PASS: valve timing, band changes, stops, rollover, single-pulse test\n";
 }

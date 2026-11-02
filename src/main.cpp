@@ -15,6 +15,10 @@
 #include "SystemState.h"
 #include "TelemetryClient.h"
 #include "ValveController.h"
+#if CO2_PULSE_TEST
+#include "Co2PulseTest.h"
+Co2PulseTest co2PulseTest;
+#endif
 #if SENSOR_SIMULATION
 #include "SensorSimulator.h"
 #else
@@ -58,6 +62,9 @@ void setup() {
   fanController.begin(systemState);
 
   settingsStorage.begin(systemState);
+#if CO2_PULSE_TEST
+  co2PulseTest.begin(systemState);
+#endif
   displayManager.begin(systemState);
   inputManager.begin();
 #if SENSOR_SIMULATION
@@ -90,7 +97,11 @@ void loop() {
 #endif
   heaterController.update(systemState);
   displayManager.update(systemState);
+#if CO2_PULSE_TEST
+  co2PulseTest.update(millis(), systemState);
+#else
   valveController.update(now, systemState);
+#endif
   ledController.update(systemState);
   fanController.update(systemState);
   // Appended last on purpose: the networking modules must not shift the
