@@ -17,6 +17,7 @@ struct SystemState {
   float temperature;
   float humidity;
   uint32_t co2;
+  uint32_t co2SampleSequence;
 
   bool temperatureValid;
   bool humidityValid;

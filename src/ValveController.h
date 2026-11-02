@@ -16,5 +16,10 @@ private:
    uint32_t lastUpdateTime=0;
    uint32_t lastOpenTime=0;
    uint32_t pulseDurationMs=0;
+   uint32_t lastCo2Sample=0;
+   uint32_t lastTrendCo2=0;
+   bool trendInitialized = false;
+   bool co2Rising = false;
+   bool targetHold = true;
    bool valveOpen = false;
 };

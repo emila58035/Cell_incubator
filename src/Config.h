@@ -87,13 +87,15 @@ constexpr int DynamicAreaWidth = 304;
 constexpr int DynamicAreaHeight = 220;
 
 constexpr int ValvePin = 48;
-constexpr uint32_t ValveIntervalMs1 = 10000;
-constexpr uint32_t ValveIntervalMs2 = 20000;
-constexpr uint32_t ValveIntervalMs3 = 20000;
-constexpr uint32_t ValveCO2threshold1 = 25000;
-constexpr uint32_t ValveCO2threshold2 = 40000;
-constexpr uint32_t ValveCO2threshold3 = 48000;
-constexpr uint32_t ValveOpenDurationMs_long = 1000;
-constexpr uint32_t ValveOpenDurationMs_short = 500;
+constexpr uint32_t Co2TargetPpm = 50000;
+constexpr uint32_t Co2ResumePpm = 49000;
+constexpr uint32_t ValveObserveMs = 120000;
+constexpr uint32_t ValveMinimumPulseMs = 50;
+constexpr uint32_t ValveMaximumPulseMs = 500;
+// Initial dosing estimate, not a calibrated gain at 5% CO2. No leak model.
+constexpr uint32_t ValveGainPpmPerMs = 25;
+// Initial empirical pulse-to-dose offset; not measured mechanical valve delay.
+constexpr uint32_t ValveDoseOffsetMs = 35;
+constexpr uint32_t Co2RisingStepPpm = 100;
 
 }

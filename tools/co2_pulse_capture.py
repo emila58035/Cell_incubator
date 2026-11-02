@@ -13,6 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, help="UART0 / CH340K port")
     parser.add_argument("--output", required=True, help="Output prefix for .log and .csv")
+    parser.add_argument("--pulse-ms", type=int, choices=(50, 100), default=100)
     args = parser.parse_args()
     prefix = Path(args.output)
     prefix.parent.mkdir(parents=True, exist_ok=True)
@@ -58,13 +59,14 @@ def main():
                         if now - ready_at >= 30 and len(baseline) >= 5:
                             if max(baseline[-5:]) - min(baseline[-5:]) > 100:
                                 raise RuntimeError("Baseline is changing; no pulse sent")
-                            if ppm >= 48000:
+                            if ppm >= 50000:
                                 raise RuntimeError("CO2 already at stop threshold; no pulse sent")
-                            connection.write(b"p")
+                            command = b"p" if args.pulse_ms == 100 else b"s"
+                            connection.write(command)
                             connection.flush()
                             sent_at = now
-                            log.write(f"{now - started:.3f} HOST SENT p (once)\n")
-                            print("Sent one pulse command", flush=True)
+                            log.write(f"{now - started:.3f} HOST SENT {command.decode()} (once)\n")
+                            print(f"Sent one {args.pulse_ms} ms pulse command", flush=True)
                 if "[CO2TEST]" in line:
                     print(line, flush=True)
                 if "[CO2TEST] REJECT" in line:

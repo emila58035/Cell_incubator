@@ -6,6 +6,7 @@ SystemState::SystemState()
     : temperature(NAN),
       humidity(NAN),
       co2(0),
+      co2SampleSequence(0),
       temperatureValid(false),
       humidityValid(false),
       co2Available(false),
@@ -48,6 +49,9 @@ void SystemState::setCo2(uint32_t newCo2, bool available, bool valid) {
   co2 = newCo2;
   co2Available = available;
   co2Valid = valid;
+  if (available && valid) {
+    ++co2SampleSequence;
+  }
   displayDirty = true;
 }
 

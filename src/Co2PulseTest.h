@@ -8,15 +8,15 @@ class Co2PulseTest {
  public:
   void begin(SystemState &state) {
     state.valveEnabled = false;
-    Serial.println("[CO2TEST] AUTO disabled; p=one 500 ms pulse, x=abort");
+    Serial.println("[CO2TEST] AUTO disabled; p=100 ms, s=50 ms, x=abort; one pulse per boot");
   }
 
   void update(uint32_t now, SystemState &state) {
     state.valveEnabled = false;
     const bool readingUsable = state.co2Available && state.co2Valid &&
-                              state.co2 < Config::ValveCO2threshold3;
+                              state.co2 < Config::Co2TargetPpm;
     if (state.valveOpen &&
-        (now - openedAt_ >= PulseMs || !readingUsable)) {
+        (now - openedAt_ >= pulseMs_ || !readingUsable)) {
       close(now, state);
     }
 
@@ -28,12 +28,13 @@ class Co2PulseTest {
       if (state.valveOpen) {
         close(now, state);
       }
-    } else if (command == 'p') {
+    } else if (command == 'p' || command == 's') {
       if (used_ || !readingUsable) {
         Serial.println("[CO2TEST] REJECT: pulse used or CO2 reading unsuitable");
         return;
       }
       used_ = true;
+      pulseMs_ = command == 'p' ? 100 : 50;
       openedAt_ = now;
       digitalWrite(Config::ValvePin, HIGH);
       state.valveOpen = true;
@@ -41,12 +42,12 @@ class Co2PulseTest {
       Serial.printf("[CO2TEST] OPEN t=%lu ms, co2=%lu ppm, pulse=%lu ms\n",
                     static_cast<unsigned long>(now),
                     static_cast<unsigned long>(state.co2),
-                    static_cast<unsigned long>(PulseMs));
+                    static_cast<unsigned long>(pulseMs_));
     }
   }
 
  private:
-  static constexpr uint32_t PulseMs = 500;
+  uint32_t pulseMs_ = 0;
   bool used_ = false;
   uint32_t openedAt_ = 0;
 

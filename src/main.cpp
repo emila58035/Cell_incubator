@@ -100,7 +100,7 @@ void loop() {
 #if CO2_PULSE_TEST
   co2PulseTest.update(millis(), systemState);
 #else
-  valveController.update(now, systemState);
+  valveController.update(millis(), systemState);
 #endif
   ledController.update(systemState);
   fanController.update(systemState);
