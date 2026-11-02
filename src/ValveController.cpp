@@ -9,10 +9,21 @@ void ValveController::begin(SystemState &state) {
 }
 
 void ValveController::update(uint32_t now, SystemState &state) {
-  // Manual switch off, or no trustworthy CO2 reading: the valve stays closed.
-  if (!state.valveEnabled || !state.co2Available || !state.co2Valid) {
+  // Manual off, untrusted readings, or the concentration limit: close the valve.
+  if (!state.valveEnabled || !state.co2Available || !state.co2Valid ||
+      state.co2 >= Config::ValveCO2threshold3) {
     setValveOpen(state, false);
     lastUpdateTime = now;
+    return;
+  }
+
+  // Finish the active pulse before checking the interval for another pulse.
+  if (valveOpen) {
+    if (now - lastOpenTime >= pulseDurationMs) {
+      setValveOpen(state, false);
+      lastUpdateTime = now;
+      Serial.println("Valve Close");
+    }
     return;
   }
 
@@ -31,9 +42,6 @@ void ValveController::update(uint32_t now, SystemState &state) {
       return;
     }
     pulseValve(now, Config::ValveOpenDurationMs_short, state);
-  } else {
-    setValveOpen(state, false);
-    lastUpdateTime = now;
   }
 }
 
@@ -50,14 +58,9 @@ void ValveController::setValveOpen(SystemState &state, bool open) {
 
 void ValveController::pulseValve(uint32_t now, uint32_t pulseTime,
                                  SystemState &state) {
-    if (!valveOpen) {
-        setValveOpen(state, true);
-        lastOpenTime = millis();
-        Serial.println("Valve Open");
-    } else if (millis() - lastOpenTime >= pulseTime) {
-        setValveOpen(state, false);
-        lastUpdateTime = now;
-        Serial.println("Valve Close");
-    }
+    setValveOpen(state, true);
+    lastOpenTime = now;
+    pulseDurationMs = pulseTime;
+    Serial.println("Valve Open");
 }
 
