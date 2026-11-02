@@ -51,98 +51,99 @@ struct Fixture {
 };
 
 int main() {
+  const uint32_t wait = Config::ValveObserveMs;
   {
     Fixture f;
     f.update(0);
-    f.update(119999);
+    f.update(wait - 1);
     expect(!f.state.valveOpen, "wait before initial pulse");
-    f.update(120000);
+    f.update(wait);
     expect(f.state.valveOpen, "start coarse pulse");
     f.state.co2 = 30000;
-    f.update(120499);
+    f.update(wait + 499);
     expect(f.state.valveOpen, "concentration change must not shorten pulse");
-    f.update(120500);
+    f.update(wait + 500);
     expect(!f.state.valveOpen, "concentration change must not delay closure");
   }
   {
     Fixture f;
     f.state.co2 = 45000;
     f.update(0);
-    f.update(120000);
+    f.update(wait);
     expect(f.state.valveOpen, "start proportional pulse");
     f.state.co2 = 20000;
-    f.update(120134);
+    f.update(wait + 134);
     expect(f.state.valveOpen, "pulse duration is latched at opening");
-    f.update(120135);
+    f.update(wait + 135);
     expect(!f.state.valveOpen, "fill half of 5000 ppm gap with offset and 135 ms");
   }
   {
     Fixture f;
     f.update(0);
-    f.update(120000);
-    f.update(120500);
-    f.update(240499);
+    f.update(wait);
+    f.update(wait + 500);
+    f.update(2 * wait + 499);
     expect(!f.state.valveOpen, "observe for full interval after closure");
-    f.update(240500);
+    f.update(2 * wait + 500);
     expect(f.state.valveOpen, "repeat only after observation");
   }
   for (int stop = 0; stop < 4; ++stop) {
     Fixture f;
     f.update(0);
-    f.update(120000);
+    f.update(wait);
     if (stop == 0) f.state.valveEnabled = false;
     if (stop == 1) f.state.co2Available = false;
     if (stop == 2) f.state.co2Valid = false;
     if (stop == 3) f.state.co2 = Config::Co2TargetPpm;
-    f.update(120001);
+    f.update(wait + 1);
     expect(!f.state.valveOpen, "stop condition must close immediately");
     f.state.valveEnabled = true;
     f.state.setCo2(20000, true, true);
-    f.update(240000);
+    f.update(2 * wait);
     expect(!f.state.valveOpen, "wait full interval after interruption");
-    f.update(240001);
+    f.update(2 * wait + 1);
     expect(f.state.valveOpen, "resume after full interval");
   }
   {
     Fixture f;
     f.state.co2 = 49500;
     f.update(0);
-    f.update(120000);
+    f.update(wait);
     expect(!f.state.valveOpen, "startup in hold band must not dose");
     f.state.co2 = 48900;
-    f.update(125000);
+    f.update(wait + 5000);
     expect(f.state.valveOpen, "resume below 49000 with a fitting minimum pulse");
-    f.update(125056);
+    f.update(wait + 5056);
     expect(f.state.valveOpen, "near-target dose must last 57 ms");
-    f.update(125057);
+    f.update(wait + 5057);
     expect(!f.state.valveOpen, "near-target dose must close");
     f.state.co2 = 49700;
-    f.update(130050);
-    f.update(135050);
-    f.update(245100);
+    f.update(wait + 10050);
+    f.update(wait + 15050);
+    f.update(2 * wait + 5100);
     expect(!f.state.valveOpen, "do not inject oversized minimum pulse into 300 ppm gap");
     f.state.co2 = 50000;
-    f.update(250050);
+    f.update(2 * wait + 10050);
     f.state.co2 = 49000;
-    f.update(375050);
+    f.update(3 * wait + 15050);
     expect(!f.state.valveOpen, "resume threshold itself stays in hold band");
     f.state.co2 = 48900;
-    f.update(380050);
+    f.update(3 * wait + 20050);
     expect(f.state.valveOpen, "restart only below resume threshold");
   }
   {
     Fixture f;
     f.update(0);
-    f.update(120000);
-    f.update(120500);
+    f.update(wait);
+    f.update(wait + 500);
     f.state.co2 = 25000;
-    f.update(125500);
+    f.update(wait + 5500);
     f.state.co2 = 26000;
-    f.update(240500);
+    f.update(2 * wait + 500);
     expect(!f.state.valveOpen, "continue observing when CO2 is still rising");
-    f.valve.update(245499, f.state);
+    f.valve.update(2 * wait + 5499, f.state);
     expect(!f.state.valveOpen, "reusing old sample must not clear rising trend");
-    f.update(245500);
+    f.update(2 * wait + 5500);
     expect(f.state.valveOpen, "allow next pulse after rise subsides");
   }
   {
