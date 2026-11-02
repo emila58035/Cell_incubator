@@ -90,10 +90,10 @@ constexpr int ValvePin = 48;
 constexpr uint32_t Co2TargetPpm = 50000;
 constexpr uint32_t Co2ResumePpm = 49000;
 constexpr uint32_t ValveObserveMs = 60000;
-constexpr uint32_t ValveMinimumPulseMs = 50;
+constexpr uint32_t ValveMinimumPulseMs = 100;
 constexpr uint32_t ValveMaximumPulseMs = 500;
 // Initial dosing estimate, not a calibrated gain at 5% CO2. No leak model.
-constexpr uint32_t ValveGainPpmPerMs = 25;
+constexpr uint32_t ValveGainPpmPerMs = 10;
 // Initial empirical pulse-to-dose offset; not measured mechanical valve delay.
 constexpr uint32_t ValveDoseOffsetMs = 35;
 constexpr uint32_t Co2RisingStepPpm = 100;
