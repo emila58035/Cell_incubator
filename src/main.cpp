@@ -22,7 +22,11 @@ Co2PulseTest co2PulseTest;
 #if SENSOR_SIMULATION
 #include "SensorSimulator.h"
 #else
+#if SHT40_TEST
+#include "SHT40Sensor.h"
+#else
 #include "AHT20Sensor.h"
+#endif
 #include "SenseAirS8Sensor.h"
 #endif
 
@@ -30,7 +34,11 @@ SystemState systemState;
 #if SENSOR_SIMULATION
 SensorSimulator sensorSimulator;
 #else
+#if SHT40_TEST
+SHT40Sensor climateSensor;
+#else
 AHT20Sensor climateSensor;
+#endif
 SenseAirS8Sensor co2Sensor;
 #endif
 InputManager inputManager;

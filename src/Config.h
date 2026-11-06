@@ -13,6 +13,15 @@ constexpr uint32_t AhtSampleIntervalMs = 1000;
 constexpr uint32_t AhtReconnectIntervalMs = 5000;
 constexpr float AhtMaximumTemperatureStepCelsius = 1.0f;
 
+constexpr int Sht40SdaPin = 1;
+constexpr int Sht40SclPin = 2;
+constexpr uint8_t Sht40Address = 0x44;
+// Match the existing climate sampling and PID cadence.
+constexpr uint32_t Sht40SampleIntervalMs = AhtSampleIntervalMs;
+constexpr uint32_t Sht40ReconnectIntervalMs = AhtReconnectIntervalMs;
+constexpr float Sht40MaximumTemperatureStepCelsius =
+    AhtMaximumTemperatureStepCelsius;
+
 constexpr int HeaterPwmPin = 3;
 constexpr uint32_t HeaterPwmFrequency = 2000;
 constexpr uint8_t HeaterPwmResolution = 8;
