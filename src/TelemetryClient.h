@@ -28,6 +28,7 @@ struct TelemetrySample {
   uint32_t heaterDuty;
   uint32_t uptimeS;
   uint8_t lightBrightness;
+  uint8_t lightPattern;
   uint8_t flags;
   uint8_t fanPower;
   uint8_t reserved;
@@ -118,6 +119,7 @@ class TelemetryClient {
     CommandSetTemperature,
     CommandSetHeater,
     CommandSetLight,
+    CommandSetLightPattern,
     CommandSetFan,
     CommandSetValve,
   };
@@ -126,6 +128,7 @@ class TelemetryClient {
     float temperature = 0.0f;
     bool enabled = false;
     uint8_t brightness = 0;
+    LightPattern lightPattern = LightPattern::Up;
     uint8_t fanPower = 0;
     char id[40] = {};
   };

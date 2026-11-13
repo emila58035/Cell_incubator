@@ -162,6 +162,7 @@ void TelemetryClient::publish(uint32_t now, SystemState &state) {
   sample_.heaterDuty = state.heaterDuty;
   sample_.uptimeS = now / 1000u;
   sample_.lightBrightness = state.lightBrightness;
+  sample_.lightPattern = static_cast<uint8_t>(state.lightPattern);
   sample_.fanPower = state.fanEnabled ? state.fanPower : 0;
 
   uint8_t flags = 0;
@@ -297,6 +298,7 @@ bool TelemetryClient::buildBody(const TelemetrySample &sample,
       "\"target_temperature\":%s,"
       "\"heater_on\":%s,\"heater_pwm\":%lu,"
       "\"light\":%s,\"light_pct\":%u,"
+      "\"light_pattern\":\"%s\","
       "\"fan\":%s,\"fan_pct\":%u,\"valve_enabled\":%s,\"valve\":%s,"
       "\"rssi\":%d,"
       "\"heap_free\":%lu,\"heap_min\":%lu,\"heap_int\":%lu}",
@@ -311,6 +313,7 @@ bool TelemetryClient::buildBody(const TelemetrySample &sample,
       (unsigned long)sample.heaterDuty,
       jsonBool(sample.flags & TelemetryLightEnabled),
       (unsigned)sample.lightBrightness,
+      lightPatternName(static_cast<LightPattern>(sample.lightPattern)),
       jsonBool(sample.flags & TelemetryFanEnabled),
       (unsigned)sample.fanPower,
       jsonBool(sample.flags & TelemetryValveEnabled),
@@ -432,6 +435,16 @@ void TelemetryClient::handleWebsocketEvent(
       if (brightness < 0 || brightness > 100) return;
       command.brightness = (uint8_t)brightness;
     }
+  } else if (strcmp(commandName, "set_light_pattern") == 0) {
+    char pattern[12];
+    if (!jsonString(json, "pattern", pattern, sizeof(pattern))) return;
+    if (strcmp(pattern, "UP") == 0) command.lightPattern = LightPattern::Up;
+    else if (strcmp(pattern, "DOWN") == 0) command.lightPattern = LightPattern::Down;
+    else if (strcmp(pattern, "LEFT") == 0) command.lightPattern = LightPattern::Left;
+    else if (strcmp(pattern, "RIGHT") == 0) command.lightPattern = LightPattern::Right;
+    else if (strcmp(pattern, "FULL") == 0) command.lightPattern = LightPattern::Full;
+    else return;
+    command.type = CommandSetLightPattern;
   } else if (strcmp(commandName, "set_fan") == 0) {
     command.type = CommandSetFan;
     if (!jsonBoolValue(json, "enabled", command.enabled)) return;
@@ -482,7 +495,11 @@ void TelemetryClient::applyPendingCommand(SystemState &state) {
       break;
     case CommandSetLight:
       state.lightEnabled = command.enabled && command.brightness > 0;
-      state.lightBrightness = command.brightness;
+      state.lightBrightness = state.lightEnabled ? 100 : 0;
+      break;
+    case CommandSetLightPattern:
+      state.lightPattern = command.lightPattern;
+      state.markDisplayDirty();
       break;
     case CommandSetFan:
       state.fanPower = command.enabled ? command.fanPower : 0;

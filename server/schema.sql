@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS telemetry (
 
   target_temperature REAL,
   heater_on   INTEGER, heater_pwm INTEGER,
-  light       INTEGER, light_pct  INTEGER,
+  light       INTEGER, light_pct  INTEGER, light_pattern TEXT,
   fan         INTEGER,
   fan_pct     INTEGER,
   valve_enabled INTEGER,

@@ -55,24 +55,27 @@ async def run() -> None:
         await socket.send(json.dumps({"type": "hello"}))
         assert json.loads(await socket.recv())["type"] == "hello_ack"
 
-        def request_for(params: dict) -> urllib.request.Request:
+        def request_for(params: dict, command_name: str = "set_fan") -> urllib.request.Request:
             return urllib.request.Request(
                 f"http://127.0.0.1:{PORT}/api/v1/devices/incubator-001/commands",
                 method="POST",
-                data=json.dumps({"command": "set_fan", "params": params}).encode(),
+                data=json.dumps({"command": command_name, "params": params}).encode(),
                 headers={"Content-Type": "application/json", "X-Requested-With": "dashboard"},
             )
 
-        for params in (
+        cases = [("set_fan", params) for params in (
             {"enabled": True}, {"enabled": False},
             *({"enabled": True, "power": power} for power in (0, 5, 60, 100)),
             {"enabled": False, "power": 60},
-        ):
-            with urllib.request.urlopen(request_for(params), timeout=5) as response:
+        )]
+        cases.extend(("set_light_pattern", {"pattern": pattern})
+                     for pattern in ("UP", "DOWN", "LEFT", "RIGHT", "FULL"))
+        for command_name, params in cases:
+            with urllib.request.urlopen(request_for(params, command_name), timeout=5) as response:
                 command = json.load(response)
             pushed = json.loads(await socket.recv())
             assert pushed["command_id"] == command["command_id"]
-            assert pushed["command"] == "set_fan"
+            assert pushed["command"] == command_name
             assert pushed["params"] == params
 
             await socket.send(json.dumps({
@@ -93,6 +96,15 @@ async def run() -> None:
                 assert exc.code == 400
             else:
                 raise AssertionError(f"invalid fan power accepted: {power!r}")
+
+        try:
+            urllib.request.urlopen(
+                request_for({"pattern": "DIAGONAL"}, "set_light_pattern"), timeout=5
+            )
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+        else:
+            raise AssertionError("invalid light pattern accepted")
 
 
 try:

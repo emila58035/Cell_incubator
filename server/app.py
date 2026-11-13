@@ -60,7 +60,7 @@ DEVICE_ID_MAX = 64
 HEAP_MAX = 8 * 1024 * 1024
 HISTORY_POINT_LIMIT = 2000
 COMMAND_TTL_S = 60
-COMMAND_TYPES = {"set_temperature", "set_heater", "set_light", "set_fan", "set_valve_enabled"}
+COMMAND_TYPES = {"set_temperature", "set_heater", "set_light", "set_light_pattern", "set_fan", "set_valve_enabled"}
 WS_HEARTBEAT_TIMEOUT_S = 45
 ws_clients: dict[str, WebSocket] = {}
 ws_seen: dict[str, int] = {}
@@ -96,6 +96,7 @@ class TelemetryIn(BaseModel):
     heater_pwm: Optional[int] = Field(default=None, ge=0, le=255)
     light: Optional[bool] = None
     light_pct: Optional[int] = Field(default=None, ge=0, le=100)
+    light_pattern: Optional[str] = Field(default=None, pattern="^(UP|DOWN|LEFT|RIGHT|FULL)$")
     fan: Optional[bool] = None
     fan_pct: Optional[int] = Field(default=None, ge=0, le=100)
     valve_enabled: Optional[bool] = None
@@ -126,6 +127,9 @@ def _command_valid(command: str, params: dict[str, Any]) -> Optional[str]:
         brightness = params.get("brightness", 100 if params["enabled"] else 0)
         if not isinstance(brightness, int) or isinstance(brightness, bool) or not 0 <= brightness <= 100:
             return "brightness_out_of_range"
+    elif command == "set_light_pattern":
+        if params.get("pattern") not in {"UP", "DOWN", "LEFT", "RIGHT", "FULL"}:
+            return "invalid_light_pattern"
     elif command == "set_fan":
         if not isinstance(params.get("enabled"), bool):
             return "enabled_must_be_boolean"
@@ -217,6 +221,9 @@ def db() -> sqlite3.Connection:
     if "fan_pct" not in columns:
         with conn:
             conn.execute("ALTER TABLE telemetry ADD COLUMN fan_pct INTEGER")
+    if "light_pattern" not in columns:
+        with conn:
+            conn.execute("ALTER TABLE telemetry ADD COLUMN light_pattern TEXT")
     return conn
 
 
@@ -224,12 +231,12 @@ INSERT_TELEMETRY = """
 INSERT INTO telemetry (
   device_id, recv_ts, uptime_s, fw_version,
   temperature, temperature_ok, humidity, humidity_ok, co2, co2_ok, co2_available,
-  target_temperature, heater_on, heater_pwm, light, light_pct, fan, fan_pct, valve_enabled, valve,
+  target_temperature, heater_on, heater_pwm, light, light_pct, light_pattern, fan, fan_pct, valve_enabled, valve,
   rssi, heap_free, heap_min, heap_int
 ) VALUES (
   :device_id, :recv_ts, :uptime_s, :fw_version,
   :temperature, :temperature_ok, :humidity, :humidity_ok, :co2, :co2_ok, :co2_available,
-  :target_temperature, :heater_on, :heater_pwm, :light, :light_pct, :fan, :fan_pct, :valve_enabled, :valve,
+  :target_temperature, :heater_on, :heater_pwm, :light, :light_pct, :light_pattern, :fan, :fan_pct, :valve_enabled, :valve,
   :rssi, :heap_free, :heap_min, :heap_int
 )
 """
@@ -336,6 +343,7 @@ def _store_telemetry(payload: TelemetryIn, authed_device: str) -> None:
                     "target_temperature": payload.target_temperature,
                     "heater_on": _flag(payload.heater_on), "heater_pwm": payload.heater_pwm,
                     "light": _flag(payload.light), "light_pct": payload.light_pct,
+                    "light_pattern": payload.light_pattern,
                     "fan": _flag(payload.fan), "fan_pct": payload.fan_pct,
                     "valve_enabled": _flag(payload.valve_enabled),
                     "valve": _flag(payload.valve),
