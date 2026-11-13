@@ -65,6 +65,7 @@ class TelemetryClient {
   // Called from the control loop (core 1) at the end of every iteration.
   // Publishes the control snapshot and returns within microseconds.
   void update(uint32_t now, SystemState &state);
+  void lightPatternApplied();
 
   // Safe to read from core 1 at any time; plain volatile reads.
   bool linkUp() const { return linkUp_; }
@@ -135,6 +136,7 @@ class TelemetryClient {
   PendingCommand pendingCommand_;
   bool commandPending_ = false;
   bool ackPending_ = false;
+  bool lightPatternAckWaiting_ = false;
   bool ackApplied_ = false;
   char ackId_[40] = {};
   char ackReason_[48] = {};

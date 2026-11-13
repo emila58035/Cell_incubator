@@ -153,6 +153,15 @@ void TelemetryClient::update(uint32_t now, SystemState &state) {
   publish(now, state);
 }
 
+void TelemetryClient::lightPatternApplied() {
+  portENTER_CRITICAL(&commandMux_);
+  if (lightPatternAckWaiting_) {
+    lightPatternAckWaiting_ = false;
+    ackPending_ = true;
+  }
+  portEXIT_CRITICAL(&commandMux_);
+}
+
 void TelemetryClient::publish(uint32_t now, SystemState &state) {
   portENTER_CRITICAL(&mux_);
   sample_.temperature = state.temperature;
@@ -485,6 +494,7 @@ void TelemetryClient::applyPendingCommand(SystemState &state) {
   commandPending_ = false;
   portEXIT_CRITICAL(&commandMux_);
   bool applied = true;
+  const bool waitForLightOutput = command.type == CommandSetLightPattern;
   switch (command.type) {
     case CommandSetTemperature:
       state.setpoint = constrain((double)command.temperature,
@@ -525,7 +535,8 @@ void TelemetryClient::applyPendingCommand(SystemState &state) {
   lastCommandId_[sizeof(lastCommandId_) - 1] = '\0';
   ackApplied_ = applied;
   snprintf(ackReason_, sizeof(ackReason_), "%s", applied ? "" : "unsupported_command");
-  ackPending_ = true;
+  lightPatternAckWaiting_ = applied && waitForLightOutput;
+  ackPending_ = !lightPatternAckWaiting_;
   portEXIT_CRITICAL(&commandMux_);
 }
 

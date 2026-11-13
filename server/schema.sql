@@ -84,7 +84,18 @@ CREATE TABLE IF NOT EXISTS camera_captures (
   status      TEXT NOT NULL,
   created_at  REAL NOT NULL,
   finished_at REAL,
-  reason      TEXT
+  reason      TEXT,
+  dpc_sequence_id TEXT,
+  dpc_step INTEGER,
+  light_pattern TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dpc_sequences (
+  sequence_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  finished_at REAL,
+  reason TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_camera_captures_created

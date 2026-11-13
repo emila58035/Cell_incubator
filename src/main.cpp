@@ -84,6 +84,7 @@ void setup() {
 
   heaterController.update(systemState);
   ledController.update(systemState);
+  telemetryClient.lightPatternApplied();
   fanController.update(systemState);
   displayManager.update(systemState);
 

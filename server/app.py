@@ -26,6 +26,7 @@ Environment:
 from __future__ import annotations
 
 import csv
+import asyncio
 import hmac
 import io
 import json
@@ -128,7 +129,7 @@ def _command_valid(command: str, params: dict[str, Any]) -> Optional[str]:
         if not isinstance(brightness, int) or isinstance(brightness, bool) or not 0 <= brightness <= 100:
             return "brightness_out_of_range"
     elif command == "set_light_pattern":
-        if params.get("pattern") not in {"UP", "DOWN", "LEFT", "RIGHT", "FULL"}:
+        if params.get("pattern") not in ("UP", "DOWN", "LEFT", "RIGHT", "FULL"):
             return "invalid_light_pattern"
     elif command == "set_fan":
         if not isinstance(params.get("enabled"), bool):
@@ -871,11 +872,30 @@ def healthz() -> dict[str, Any]:
     return info
 
 
+async def apply_light_pattern(pattern: str) -> None:
+    device_id = next((key for key in token_map() if key != os.environ.get("INCUBATOR_CAMERA_ID", "camera-001")), None)
+    if device_id is None:
+        raise RuntimeError("incubator device is not configured")
+    command = await create_command(
+        device_id, CommandIn(command="set_light_pattern", params={"pattern": pattern}), "dashboard"
+    )
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status = command_status(device_id, command["command_id"])
+        if status["status"] == "applied":
+            return
+        if status["status"] in {"rejected", "expired"}:
+            raise RuntimeError(status.get("ack_reason") or "pattern command rejected")
+        await asyncio.sleep(0.1)
+    raise RuntimeError("pattern command acknowledgement timed out")
+
+
 camera_api = CameraAPI(
     database=db,
     authenticate=authenticate,
     websocket_authenticate=_token_from_websocket,
     photos_dir=Path(os.environ.get("INCUBATOR_CAMERA_PHOTOS") or (DB_PATH.parent / "photos")),
+    set_pattern=apply_light_pattern,
 )
 app.include_router(camera_api.router)
 
