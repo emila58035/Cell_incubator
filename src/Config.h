@@ -28,12 +28,9 @@ constexpr uint8_t HeaterPwmResolution = 8;
 constexpr uint32_t HeaterPwmMaximum = 255;
 constexpr bool HeaterPwmActiveLow = false;
 
-constexpr int LightPwmPin = 38;
-constexpr uint32_t LightPwmFrequency = 1000;
-constexpr uint8_t LightPwmResolution = 8;
-constexpr uint32_t LightPwmMaximum = 255;
-constexpr bool LightPwmActiveLow = false;
-constexpr uint8_t LightBrightnessStep = 5;
+constexpr int LightDataPin = 38;
+constexpr uint8_t LightPixelBrightness = 40;
+constexpr uint8_t LightPixelLevel = 40;
 
 constexpr int FanOutputPin = 47;
 constexpr bool FanOutputActiveLow = false;

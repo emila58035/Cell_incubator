@@ -13,6 +13,7 @@ class SettingsStorage {
   struct Snapshot {
     int16_t setpointTenths;
     uint8_t lightBrightness;
+    LightPattern lightPattern;
     bool lightEnabled;
     bool fanEnabled;
     uint8_t fanPower;

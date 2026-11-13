@@ -17,6 +17,7 @@ SystemState::SystemState()
       heatingEnabled(true),
       lightEnabled(false),
       lightBrightness(0),
+      lightPattern(LightPattern::Up),
       fanEnabled(false),
       fanPower(0),
       valveEnabled(true),
