@@ -49,6 +49,7 @@ class CameraAPI:
         self.monotonic = monotonic
         self.set_pattern = set_pattern
         self.dpc_task: asyncio.Task | None = None
+        self.capture_mode_lock = asyncio.Lock()
         self.device_id = os.environ.get("INCUBATOR_CAMERA_ID", "camera-001")
         self.photos_dir = photos_dir
         # Development defaults; tune these with the eventual camera hardware.
@@ -268,7 +269,8 @@ class CameraAPI:
             reason, code = "camera_offline", 503
         elif not self.ready:
             reason = "camera_not_ready"
-        elif self.device_busy or self.active_task_id is not None or self.upload_task_id is not None:
+        elif ((source != "dpc" and self.dpc_task is not None and not self.dpc_task.done())
+              or self.device_busy or self.active_task_id is not None or self.upload_task_id is not None):
             reason = "camera_busy"
         with self.connection() as conn, conn:
             conn.execute(
@@ -312,6 +314,10 @@ class CameraAPI:
         with self.connection() as conn, conn:
             conn.execute("INSERT INTO dpc_sequences (sequence_id, status, created_at) VALUES (?, 'running', ?)",
                          (sequence_id, self.wall_clock()))
+        if self.device_busy or self.active_task_id is not None or not self.ready:
+            with self.connection() as conn, conn:
+                conn.execute("DELETE FROM dpc_sequences WHERE sequence_id=?", (sequence_id,))
+            raise HTTPException(409, "camera is busy or not ready")
         self.dpc_task = asyncio.create_task(self.run_dpc(sequence_id))
         return {"sequence_id": sequence_id, "status": "running"}
 
@@ -320,21 +326,25 @@ class CameraAPI:
             raise HTTPException(403, "missing control request header")
         if self.set_pattern is None:
             raise HTTPException(503, "pattern control unavailable")
-        await self.set_pattern("FULL")
-        return await self.capture()
+        async with self.capture_mode_lock:
+            await self.set_pattern("FULL")
+            return await self.capture()
 
     async def run_dpc(self, sequence_id: str) -> None:
         try:
-            for step, pattern in enumerate(("UP", "DOWN", "LEFT", "RIGHT")):
-                await self.set_pattern(pattern)
-                task = await self.create_capture("dpc", sequence_id, step, pattern)
-                while True:
-                    current = await self.task(task["task_id"])
-                    if current["status"] == "completed":
-                        break
-                    if current["status"] in {"failed", "skipped"}:
-                        raise RuntimeError(current.get("reason") or current["status"])
-                    await asyncio.sleep(0.1)
+            async with self.capture_mode_lock:
+                if self.device_busy or self.active_task_id is not None or not self.ready:
+                    raise RuntimeError("camera is busy or not ready")
+                for step, pattern in enumerate(("UP", "DOWN", "LEFT", "RIGHT")):
+                    await self.set_pattern(pattern)
+                    task = await self.create_capture("dpc", sequence_id, step, pattern)
+                    while True:
+                        current = await self.task(task["task_id"])
+                        if current["status"] == "completed":
+                            break
+                        if current["status"] in {"failed", "skipped"}:
+                            raise RuntimeError(current.get("reason") or current["status"])
+                        await asyncio.sleep(0.1)
             with self.connection() as conn, conn:
                 conn.execute("UPDATE dpc_sequences SET status='completed', finished_at=? WHERE sequence_id=?",
                              (self.wall_clock(), sequence_id))
