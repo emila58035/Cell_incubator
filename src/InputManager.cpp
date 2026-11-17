@@ -63,11 +63,10 @@ void InputManager::update(uint32_t now, SystemState &state) {
         Serial.printf("[INPUT] Set temperature=%.1f C\n", state.setpoint);
         break;
       case SettingsItem::Light: {
-        const int current = state.lightPattern == LightPattern::Full
-                                ? (steps > 0 ? -1 : 0)
-                                : static_cast<int>(state.lightPattern);
+        constexpr int patternCount = static_cast<int>(LightPattern::Full) + 1;
+        const int current = static_cast<int>(state.lightPattern);
         state.lightPattern = static_cast<LightPattern>(
-            (current + steps % 4 + 4) % 4);
+            (current + steps % patternCount + patternCount) % patternCount);
         state.settingsDirty = true;
         state.settingsSaveFailed = false;
         state.markDisplayDirty();
