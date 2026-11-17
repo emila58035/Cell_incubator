@@ -24,6 +24,9 @@ from usb_capture import CaptureError, capture_photo
 
 LOG = logging.getLogger("incubator-camera")
 
+# Per-user writable location; LOCALAPPDATA exists on Windows, HOME elsewhere.
+DEFAULT_TEMP_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "incubator-camera" / "tmp"
+
 
 class SessionLost(RuntimeError):
     pass
@@ -242,7 +245,7 @@ def main():
     parser.add_argument("--ca", default=os.environ.get("INCUBATOR_CAMERA_CA"))
     parser.add_argument("--device", type=int, default=os.environ.get("INCUBATOR_CAMERA_DEVICE", "0"))
     parser.add_argument("--temp-dir", type=Path, default=os.environ.get(
-        "INCUBATOR_CAMERA_TEMP_DIR", "/var/lib/incubator-camera/tmp",
+        "INCUBATOR_CAMERA_TEMP_DIR", DEFAULT_TEMP_DIR,
     ))
     args = parser.parse_args()
     token = os.environ.get("INCUBATOR_CAMERA_TOKEN")

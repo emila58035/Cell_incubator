@@ -32,7 +32,7 @@ py -3.11 client.py
 | `INCUBATOR_CAMERA_TOKEN` | 相机设备 Token，必填 |
 | `INCUBATOR_CAMERA_CA` | HTTPS/WSS CA 文件，未设置时使用系统信任库 |
 | `INCUBATOR_CAMERA_DEVICE` | TUCam 相机索引，默认 `0` |
-| `INCUBATOR_CAMERA_TEMP_DIR` | 专用临时目录，默认 `/var/lib/incubator-camera/tmp` |
+| `INCUBATOR_CAMERA_TEMP_DIR` | 专用临时目录，默认 `%LOCALAPPDATA%\incubator-camera\tmp`（无该变量时用用户主目录下 `incubator-camera\tmp`），不存在会自动创建 |
 | `TUCAM_DLL` | 厂商 `TUCam.dll` 的路径，未设置时按系统 DLL 搜索路径查找 |
 
 客户端本机测试需启动现有服务器代码，应使用独立的 Python 3.10+ 环境。安装 `fastapi`、`uvicorn` 和锁定的相机通信依赖，避免影响使用现代 websockets 的模拟器测试。在仓库根目录运行：
@@ -54,7 +54,6 @@ python -m unittest discover -s camera/tests -p 'test_*.py' -v
 # 以管理员 PowerShell 打开采集机，把 SDK 运行时放到固定位置
 Copy-Item -Recurse 'TUCam_SDK\runtime\x64' 'C:\TUCam\' -Force
 # 程序文件
-New-Item -ItemType Directory -Force 'C:\incubator-camera\tmp' | Out-Null
 Copy-Item camera\client.py, camera\usb_capture.py, camera\tucam_sdk.py 'C:\incubator-camera\'
 py -3.11 -m pip install -r camera\requirements-pi.txt
 ```
@@ -63,10 +62,10 @@ py -3.11 -m pip install -r camera\requirements-pi.txt
 
 ```powershell
 cd C:\incubator-camera
-py -3.11 -u client.py --server https://175.24.182.190 --temp-dir C:\incubator-camera\tmp
+py -3.11 -u client.py --server https://175.24.182.190
 ```
 
-看到 `connected device=camera-001` 后，在网站点击手动拍照。确认任务完成、照片可查看和下载、`C:\incubator-camera\tmp\` 中照片已清理。仅显示重连日志或 TLS 可连接不算拍照闭环验证通过。通过后 Ctrl+C 退出。
+看到 `connected device=camera-001` 后，在网站点击手动拍照。确认任务完成、照片可查看和下载、`%LOCALAPPDATA%\incubator-camera\tmp\` 中照片已清理。仅显示重连日志或 TLS 可连接不算拍照闭环验证通过。通过后 Ctrl+C 退出。
 
 开机自启动可用「任务计划程序」创建：触发器「登录时」（需要无人登录时运行则选「计算机启动时」并勾选「不管用户是否登录都要运行」），操作指向 `py.exe`，参数 `-u C:\incubator-camera\client.py`，起始位置 `C:\incubator-camera`，并在任务的环境里保证上面几个变量已设置。旧树莓派方案用的 `deploy/incubator-camera.service` 已不适用于采集机。
 
