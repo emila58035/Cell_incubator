@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -165,6 +166,12 @@ class ClientTests(unittest.TestCase):
 
     def camera(self, base=None):
         return CameraClient(base or self.base, TOKEN, self.images)
+
+    def test_tls_context_keeps_verification_without_strict_mode(self):
+        camera = CameraClient("http://127.0.0.1:1", TOKEN, self.images)
+        self.assertFalse(camera.ssl_context.verify_flags & ssl.VERIFY_X509_STRICT)
+        self.assertEqual(camera.ssl_context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(camera.ssl_context.check_hostname)
 
     def test_full_capture_download_busy_rejection_and_startup_cleanup(self):
         async def run():

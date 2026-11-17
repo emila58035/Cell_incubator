@@ -47,6 +47,10 @@ class CameraClient:
             "/api/v1/camera-stream", "", "",
         ))
         self.ssl_context = ssl.create_default_context(cafile=ca_file)
+        # Newer CPython turns on OpenSSL strict mode, which rejects a CA that
+        # omits the keyUsage extension; the project's self-signed CA has none.
+        # Chain, expiry and hostname checks stay enabled.
+        self.ssl_context.verify_flags &= ~ssl.VERIFY_X509_STRICT
         self.token = token
         self.temp_dir = Path(temp_dir)
         self.device = device
