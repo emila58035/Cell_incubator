@@ -46,35 +46,40 @@ python -m unittest discover -s camera/tests -p 'test_*.py' -v
 
 ## Windows 采集机部署
 
-采集机需要：64 位 Python 3.10+、`pip install -r requirements-pi.txt`、`camera/` 目录下的 `client.py`、`usb_capture.py`、`tucam_sdk.py`，以及厂商 SDK 的 `runtime/x64` 目录（`TUCam.dll` 及其依赖 DLL；缺少 `msvcp120.dll`/`msvcr120.dll` 时先装 SDK 自带的 `redist/vcredist_2013_x64.exe`）。相机驱动由 SDK 自带，插上相机后设备管理器可看到鑫图设备。
+采集机需要：64 位 Python 3.10+、一个只装 `websockets` 的独立虚拟环境、`client.py`、`usb_capture.py`、`tucam_sdk.py`，以及厂商 SDK 的 `runtime/x64` 目录（`TUCam.dll` 及其依赖 DLL；缺少 `msvcp120.dll`/`msvcr120.dll` 时先装 SDK 自带的 `redist/vcredist_2013_x64.exe`）。SDK 包内不含相机驱动（无 `.inf`/`.sys`），驱动需另行安装；插上相机后设备管理器能列出鑫图设备是前提。
 
-一次性准备：
+采集机若不是专用机器，必须用虚拟环境，不要往全局 Python 装包：
 
 ```powershell
 # 以管理员 PowerShell 打开采集机，把 SDK 运行时放到固定位置
 Copy-Item -Recurse 'TUCam_SDK\runtime\x64' 'C:\TUCam\' -Force
-# 程序文件
+# 程序文件与虚拟环境
+New-Item -ItemType Directory -Force 'C:\incubator-camera' | Out-Null
 Copy-Item camera\client.py, camera\usb_capture.py, camera\tucam_sdk.py 'C:\incubator-camera\'
-py -3.11 -m pip install -r camera\requirements-pi.txt
+py -3.11 -m venv C:\incubator-camera\.venv
+C:\incubator-camera\.venv\Scripts\python.exe -c "import struct, sys; print(sys.version, struct.calcsize('P') * 8)"
+C:\incubator-camera\.venv\Scripts\python.exe -m pip install -r camera\requirements-pi.txt
 ```
+
+上面那句必须打印 `64`；32 位解释器加载 `TUCam.dll` 会失败。
 
 先把 `camera.env.example` 里的值写成系统环境变量（或在上面的同一个 PowerShell 会话里 `$env:` 设置），CA 文件放在 `C:\incubator-camera\incubator-ca.pem`。然后前台验证一次：
 
 ```powershell
 cd C:\incubator-camera
-py -3.11 -u client.py --server https://175.24.182.190
+.\.venv\Scripts\python.exe -u client.py --server https://175.24.182.190
 ```
 
 看到 `connected device=camera-001` 后，在网站点击手动拍照。确认任务完成、照片可查看和下载、`%LOCALAPPDATA%\incubator-camera\tmp\` 中照片已清理。仅显示重连日志或 TLS 可连接不算拍照闭环验证通过。通过后 Ctrl+C 退出。
 
-开机自启动可用「任务计划程序」创建：触发器「登录时」（需要无人登录时运行则选「计算机启动时」并勾选「不管用户是否登录都要运行」），操作指向 `py.exe`，参数 `-u C:\incubator-camera\client.py`，起始位置 `C:\incubator-camera`，并在任务的环境里保证上面几个变量已设置。旧树莓派方案用的 `deploy/incubator-camera.service` 已不适用于采集机。
+开机自启动可用「任务计划程序」创建：触发器「登录时」（需要无人登录时运行则选「计算机启动时」并勾选「不管用户是否登录都要运行」），操作指向 `C:\incubator-camera\.venv\Scripts\python.exe`，参数 `-u C:\incubator-camera\client.py`，起始位置 `C:\incubator-camera`，并在任务的环境里保证上面几个变量已设置。旧树莓派方案用的 `deploy/incubator-camera.service` 已不适用于采集机。
 
 ## Windows 采集机单张采集
 
 `usb_capture.py` 通过 `tucam_sdk.py`（厂商 `TUCam.py` 的副本，仅把 DLL 加载改成可配置）调用 TUCam SDK，需要**64 位** Python；32 位解释器加载 DLL 会失败。默认相机索引 `0`，关闭自动曝光并把曝光固定为 100 ms，采集前丢弃约 2 秒的预热帧，再存成 JPEG。在文件所在目录执行：
 
 ```powershell
-py -3.11 usb_capture.py --output C:\Temp\incubator-tucam-test.jpg
+.\.venv\Scripts\python.exe usb_capture.py --output C:\Temp\incubator-tucam-test.jpg
 ```
 
 成功返回 `captured_at`（读取照片帧时的 Unix 时间），退出码为 `0`，图片保留供检查。输出文件必须是尚不存在的 `.jpg` 或 `.jpeg`；重复测试前可改用新的文件名。该命令只拍照，不连接服务器。
