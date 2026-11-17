@@ -84,7 +84,6 @@ uint16_t xy(uint8_t x, uint8_t y) { return y * 16 + x; }
 void LEDController::begin(SystemState &state) {
   state.lightEnabled = false;
   strip_.begin();
-  // Match the reference's global brightness and per-frame green level.
   strip_.setBrightness(Config::LightPixelBrightness);
   strip_.clear();
   strip_.show();
@@ -98,10 +97,10 @@ void LEDController::update(const SystemState &state) {
   pattern_ = state.lightPattern;
   strip_.clear();
   if (enabled_) {
-    const uint32_t color = strip_.Color(0, Config::LightPixelLevel, 0);
     if (pattern_ == LightPattern::Full) {
-      strip_.fill(color);
+      strip_.fill(strip_.Color(255, 255, 255));
     } else {
+      const uint32_t color = strip_.Color(0, Config::LightPixelGreenLevel, 0);
       const char *const *rows[] = {LED_UP, LED_DOWN, LED_LEFT, LED_RIGHT};
       const auto pattern = rows[static_cast<uint8_t>(pattern_)];
       for (uint8_t y = 0; y < 16; ++y)
