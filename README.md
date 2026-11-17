@@ -22,7 +22,7 @@
 
 | 功能 | 引脚 | 说明 |
 |---|---|---|
-| 温湿度传感器 AHT20 | SDA=1, SCL=2, ADDR→0x38 | I2C；SHT20/SHT30 驱动停用在 `src/SHT20Sensor.*`、`src/SHT30Sensor.*` |
+| 温湿度传感器 SHT40（默认） | SDA=1, SCL=2 | I2C，默认地址 0x44 |
 | CO₂ 传感器 SenseAir S8 | RX=5, TX=4 (UART1) | 9600 bps，非阻塞轮询 |
 | 加热 PWM | GPIO 39 | 2 kHz / 8 bit / 最大 255，不反相 |
 | 照明 PWM | GPIO 38 | 1 kHz / 8 bit / 最大 255，不反相 |
@@ -38,7 +38,7 @@
 
 | 模块 | 说明 |
 |---|---|
-| 温湿度 | AHT20（I2C 0x38），典型精度 ±0.3 ℃ / ±2% RH。故障时 `temperatureValid`/`humidityValid` 置 false |
+| 温湿度 | 默认使用 SHT40（I2C 0x44）。故障时 `temperatureValid`/`humidityValid` 置 false |
 | CO₂ | SenseAir S8，UART1 非阻塞轮询，原值 ×10 存入 `SystemState.co2`（物理单位未确认，服务器不做换算） |
 | 加热控制 | 双增益 PID：带内（距目标 < 3 ℃）Kp=10/Ki=0.5，带外 Kp=20/Ki=0。PWM 输出 0–255(ledc 2 kHz)，默认目标 37 ℃。开关仅由用户输入；传感器故障暂停输出但不关闭开关，恢复后自动续控 |
 | 阀门 | 三段阈值（25000 / 40000 / 48000，单位同 CO₂），开阀时长分长短两档 |
@@ -54,7 +54,7 @@
 src/             固件——14 个模块 + 4 个配置头（Config / NetworkConfig / User_Setup / Secrets*.example）
 server/          服务器端——FastAPI + SQLite + Nginx 反代 + 看板静态页 + 部署脚本（已上线）
 docs/            功能文档
-platformio.ini   构建配置（env: adafruit_feather_esp32s3 生产 / env:sim 模拟）
+platformio.ini   构建配置（sht40_test 默认 / adafruit_feather_esp32s3 使用 AHT20 / sim 模拟）
 AGENTS.md        AI 编码代理的结构维护规则（自动注入会话）
 ```
 
@@ -65,7 +65,7 @@ AGENTS.md        AI 编码代理的结构维护规则（自动注入会话）
 ```bash
 git clone https://github.com/emila58035/Cell_incubator.git
 cd Cell_incubator
-pio run                 # 生产固件（排除 SensorSimulator.cpp）
+pio run                 # 默认 SHT40 生产固件
 pio run -e sim          # 模拟构建（含合成传感器，版本号 0.1.0-sim，绝不能烧到接执行器的板子）
 ```
 
