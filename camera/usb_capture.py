@@ -70,7 +70,8 @@ def capture_once(output, device=0):
 
         save = tucam.TUCAM_FILE_SAVE()
         save.nSaveFmt = tucam.TUIMG_FORMATS.TUFMT_JPG.value
-        save.pstrSavePath = str(output).encode("utf-8")
+        # The SDK appends the extension itself; give it the base name.
+        save.pstrSavePath = str(output.with_suffix("")).encode("utf-8")
         save.pFrame = pointer(frame)
         result = tucam.TUCAM_File_SaveImage(opened, save)
         if result != success:
@@ -96,8 +97,8 @@ async def capture_photo(output, device=0, timeout=30):
     the worker before returning, so another task may safely open the camera.
     """
     output = Path(output).resolve()
-    if output.suffix.lower() not in (".jpg", ".jpeg"):
-        raise ValueError("capture output must be a JPEG path")
+    if output.suffix.lower() != ".jpg":
+        raise ValueError("capture output must be a .jpg path")
     if timeout <= 0:
         raise ValueError("capture timeout must be positive")
     if output.exists():

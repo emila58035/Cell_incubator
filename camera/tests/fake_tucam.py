@@ -189,7 +189,9 @@ def TUCAM_Cap_Stop(handle):
 
 def TUCAM_File_SaveImage(handle, save):
     log("write")
-    target = Path(save.pstrSavePath.decode("utf-8"))
+    # The real SDK appends the extension selected by nSaveFmt.
+    suffix = {TUIMG_FORMATS.TUFMT_JPG.value: ".jpg"}.get(save.nSaveFmt, "")
+    target = Path(save.pstrSavePath.decode("utf-8") + suffix)
     state = mode()
     if state == "write_failed":
         target.write_bytes(b"partial")

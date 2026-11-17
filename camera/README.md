@@ -82,7 +82,7 @@ cd C:\incubator-camera
 .\.venv\Scripts\python.exe usb_capture.py --output C:\Temp\incubator-tucam-test.jpg
 ```
 
-成功返回 `captured_at`（读取照片帧时的 Unix 时间），退出码为 `0`，图片保留供检查。输出文件必须是尚不存在的 `.jpg` 或 `.jpeg`；重复测试前可改用新的文件名。该命令只拍照，不连接服务器。
+成功返回 `captured_at`（读取照片帧时的 Unix 时间），退出码为 `0`，图片保留供检查。输出文件必须是尚不存在的 `.jpg` 路径；重复测试前可改用新的文件名。SDK 会自己在保存路径后追加扩展名，所以传给它的只有基名，最终文件就是 `--output` 指定的那个 `.jpg`。该命令只拍照，不连接服务器。
 
 父进程默认在 30 秒后终止卡住的采集子进程，等待其退出并删除残留文件；可用 `--timeout` 调整。正常路径在成功、读取失败、写盘失败时均按 `Buf_AbortWait`→`Cap_Stop`→`Buf_Release`→`Dev_Close`→`Api_Uninit` 顺序释放；强制终止时由操作系统关闭子进程的设备句柄。
 

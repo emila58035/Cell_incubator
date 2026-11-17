@@ -142,9 +142,12 @@ class CaptureTests(unittest.TestCase):
             asyncio.run(self.worker.capture_photo(self.output))
         self.assertEqual(self.output.read_bytes(), b"existing")
 
-    def test_requires_jpeg_and_positive_timeout(self):
-        with self.assertRaisesRegex(ValueError, "JPEG"):
+    def test_requires_jpg_and_positive_timeout(self):
+        with self.assertRaisesRegex(ValueError, r"\.jpg"):
             asyncio.run(self.worker.capture_photo(self.root / "photo.png"))
+        # The SDK always appends .jpg, so a .jpeg target would be ambiguous.
+        with self.assertRaisesRegex(ValueError, r"\.jpg"):
+            asyncio.run(self.worker.capture_photo(self.root / "photo.jpeg"))
         with self.assertRaisesRegex(ValueError, "positive"):
             asyncio.run(self.worker.capture_photo(self.output, timeout=0))
 
