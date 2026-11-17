@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""USB camera command client for Raspberry Pi / Python 3.7."""
+"""Camera command client for the Windows capture machine."""
 
 import argparse
 import asyncio
