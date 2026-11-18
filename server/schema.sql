@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS telemetry (
 
   target_temperature REAL,
   heater_on   INTEGER, heater_pwm INTEGER,
-  light       INTEGER, light_pct  INTEGER,
+  light       INTEGER, light_pct  INTEGER, light_pattern TEXT,
   fan         INTEGER,
   fan_pct     INTEGER,
   valve_enabled INTEGER,
@@ -69,8 +69,10 @@ CREATE TABLE IF NOT EXISTS remote_commands (
   created_ts  INTEGER NOT NULL,
   expires_ts  INTEGER NOT NULL,
   sent_ts     INTEGER,
-  ack_ts      INTEGER,
+  ack_ts      REAL,
   ack_reason  TEXT,
+  ack_state_json TEXT,
+  ack_telemetry_id INTEGER,
   requested_by TEXT
 );
 
@@ -84,7 +86,18 @@ CREATE TABLE IF NOT EXISTS camera_captures (
   status      TEXT NOT NULL,
   created_at  REAL NOT NULL,
   finished_at REAL,
-  reason      TEXT
+  reason      TEXT,
+  dpc_sequence_id TEXT,
+  dpc_step INTEGER,
+  light_pattern TEXT
+);
+
+CREATE TABLE IF NOT EXISTS dpc_sequences (
+  sequence_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  finished_at REAL,
+  reason TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_camera_captures_created

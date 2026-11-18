@@ -58,7 +58,7 @@ commands = []
 device_errors = []
 sample = {"device_id": "browser-device", "temperature":37.02, "temperature_ok":True, "humidity":55.3, "humidity_ok":True,
           "co2":51000, "co2_ok":True, "co2_available":True, "target_temperature":37.0, "heater_on":True, "heater_pwm":128,
-          "light":False, "light_pct":30, "fan":True, "fan_pct":60, "valve_enabled":True, "valve":False,
+          "light":False, "light_pct":0, "light_pattern":"UP", "fan":True, "fan_pct":60, "valve_enabled":True, "valve":False,
           "rssi":-57, "heap_int":120000, "firmware_version":"browser-test"}
 
 
@@ -80,14 +80,23 @@ def simulated_device():
                 if command == "set_temperature":
                     sample["target_temperature"] = params["value"]
                 elif command == "set_light":
-                    sample["light"], sample["light_pct"] = params["enabled"] and params["brightness"] > 0, params["brightness"]
+                    sample["light"] = params["enabled"] and params["brightness"] > 0
+                    sample["light_pct"] = 100 if sample["light"] else 0
+                elif command == "set_light_pattern":
+                    sample["light_pattern"] = params["pattern"]
                 elif command == "set_fan":
                     sample["fan_pct"] = params.get("power", 100) if params["enabled"] else 0
                     sample["fan"] = sample["fan_pct"] > 0
+                elif command == "set_heater":
+                    sample["heater_on"] = params["enabled"]
+                    if not params["enabled"]:
+                        sample["heater_pwm"] = 0
                 else:
-                    sample[{"set_heater":"heater_on", "set_fan":"fan", "set_valve_enabled":"valve_enabled"}[command]] = params["enabled"]
-                ws.send(json.dumps({"type":"command_ack", "command_id":message["command_id"], "status":"applied"}))
-                ws.send(json.dumps({"type":"telemetry", **sample}))
+                    sample["valve_enabled"] = params["enabled"]
+                control_state = {key: sample[key] for key in ("target_temperature", "heater_on", "heater_pwm",
+                                 "light", "light_pct", "light_pattern", "fan", "fan_pct", "valve_enabled", "valve")}
+                ws.send(json.dumps({"type":"command_ack", "command_id":message["command_id"],
+                                    "status":"applied", "control_state":control_state}))
     except Exception as exc:
         device_errors.append(repr(exc))
         ready.set()
@@ -153,6 +162,7 @@ try:
         download.save_as(output / "zoom-export.csv")
         page.locator("#resetZoom").click()
         assert page.evaluate("state.zoom === null")
+        stale_sample = page.evaluate("state.latest")
         page.locator("#temperatureInput").fill("38.5")
         page.evaluate("refresh()")
         page.wait_for_function("!state.refreshing")
@@ -160,16 +170,19 @@ try:
         page.locator("#temperatureForm button").click()
         page.wait_for_function("document.getElementById('heaterStatus').textContent.includes('设备已执行')")
         assert commands[-1]["command"] == "set_temperature" and commands[-1]["params"]["value"] == 38.5
+        assert page.locator("#targetTemperature").text_content() == "38.5"
+        page.evaluate("sample => renderLatest(sample)", stale_sample)
+        assert page.locator("#targetTemperature").text_content() == "38.5"
         command_count = len(commands)
-        page.locator("#brightnessInput").fill("42")
-        assert page.locator("#brightnessRange").input_value() == "42"
+        page.locator("#lightPatternSelect").select_option("FULL")
         page.evaluate("refresh()")
         page.wait_for_function("!state.refreshing")
-        assert page.locator("#brightnessInput").input_value() == "42"
+        assert page.locator("#lightPatternSelect").input_value() == "FULL"
         assert len(commands) == command_count
-        page.locator("#brightnessForm button").click()
-        page.wait_for_function("document.getElementById('lightStatus').textContent.includes('设备已执行')")
-        assert commands[-1]["params"] == {"enabled":False, "brightness":42}
+        page.locator("#lightPatternForm button").click()
+        page.wait_for_function("document.getElementById('lightValue').textContent === 'FULL'")
+        assert commands[-1]["command"] == "set_light_pattern" and commands[-1]["params"] == {"pattern":"FULL"}
+        assert page.evaluate("!state.dirty.has('lightPattern')")
         page.locator("#lightToggle").click()
         page.wait_for_function("document.getElementById('lightToggle').textContent === '关闭照明'")
         assert sample["light"] is True
@@ -201,6 +214,8 @@ try:
             page.locator("#" + group + "Toggle").click()
             page.wait_for_function(f"document.getElementById('{group}Status').textContent.includes('设备已执行')")
             assert commands[-1]["command"] == command
+        assert page.locator("#heaterPower").text_content() == "0"
+        assert page.locator("#valveActual").text_content() == "实际阀门：关闭"
         page.locator("#customToggle").click()
         page.locator("#fromTime").fill(time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 7200)))
         page.locator("#toTime").fill(time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 3600)))

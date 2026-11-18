@@ -47,7 +47,7 @@ input[type="number"] { width:106px; } input[type="range"] { padding:0; width:100
 <div class="heading"><h2>设备控制</h2><p id="controlHint">等待设备连接</p></div>
 <section class="actuators" aria-label="执行器状态与远程控制">
 <article class="actuator" data-group="heater"><div class="card-head"><h3>加热</h3><span class="pill" id="heaterState">--</span></div><div class="actuator-info"><div><span class="muted">当前功率 </span><span class="actuator-value" id="heaterPower">--</span><span class="unit">%</span></div><button class="switch" id="heaterToggle" data-group="heater" data-toggle="set_heater" aria-pressed="false" disabled>开启加热</button></div><form id="temperatureForm" class="input-row"><label for="temperatureInput">目标温度</label><input id="temperatureInput" type="number" min="10" max="100" step="0.1" required disabled><span>℃</span><button class="primary" data-group="heater" disabled>应用</button></form><p id="heaterStatus" class="control-status" role="status"></p></article>
-<article class="actuator" data-group="light"><div class="card-head"><h3>照明</h3><span class="pill" id="lightState">--</span></div><div class="actuator-info"><div><span class="muted">当前亮度 </span><span class="actuator-value" id="lightValue">--</span><span class="unit">%</span></div><button class="switch" id="lightToggle" data-group="light" data-toggle="set_light" aria-pressed="false" disabled>开启照明</button></div><form id="brightnessForm"><div class="brightness"><input id="brightnessRange" aria-label="照明亮度滑块" type="range" min="0" max="100" step="1" value="30" disabled><input id="brightnessInput" aria-label="照明亮度百分比" type="number" min="0" max="100" step="1" value="30" required disabled><button class="primary" data-group="light" disabled>应用</button></div></form><p id="lightStatus" class="control-status" role="status"></p></article>
+<article class="actuator" data-group="light"><div class="card-head"><h3>照明图案</h3><span class="pill" id="lightState">--</span></div><div class="actuator-info"><div><span class="muted">当前图案 </span><span class="actuator-value" id="lightValue">--</span></div><button class="switch" id="lightToggle" data-group="light" data-toggle="set_light" aria-pressed="false" disabled>开启照明</button></div><form id="lightPatternForm" class="input-row"><label for="lightPatternSelect">选择图案</label><select id="lightPatternSelect" disabled><option value="UP">UP</option><option value="DOWN">DOWN</option><option value="LEFT">LEFT</option><option value="RIGHT">RIGHT</option><option value="FULL">全亮</option></select><button class="primary" data-group="light" disabled>应用</button></form><p id="lightStatus" class="control-status" role="status"></p></article>
 <article class="actuator" data-group="fan"><div class="card-head"><h3>风扇</h3><span class="pill" id="fanState">--</span></div><div class="actuator-info"><div><span class="muted">控制值 </span><span class="actuator-value" id="fanValue">--</span><span class="unit">%</span></div><button class="switch" id="fanToggle" data-group="fan" data-toggle="set_fan" aria-pressed="false" disabled>开启风扇</button></div><form id="fanPowerForm"><div class="brightness"><input id="fanPowerRange" aria-label="风扇输出滑块" type="range" min="0" max="100" step="1" value="0" disabled><input id="fanPowerInput" aria-label="风扇输出百分比" type="number" min="0" max="100" step="1" value="0" required disabled><button class="primary" data-group="fan" disabled>应用</button></div></form><p id="fanStatus" class="control-status" role="status"></p></article>
 <article class="actuator" data-group="valve"><div class="card-head"><h3>阀门</h3><span class="pill" id="valveState">--</span></div><div class="actuator-info"><p class="muted" id="valveActual">实际阀门：--</p><button class="switch" id="valveToggle" data-group="valve" data-toggle="set_valve_enabled" aria-pressed="false" disabled>开启自动控制</button></div><p id="valveStatus" class="control-status" role="status"></p></article>
 </section>
@@ -104,10 +104,18 @@ function pill(id, active, on, off) {
 function updateControls() {
   for (const group of ["heater","light","fan","valve"]) {
     const blocked = !state.latest?.ws_connected || state.busy.has(group);
-    for (const element of document.querySelectorAll(`.actuator[data-group="${group}"] button, .actuator[data-group="${group}"] input`)) element.disabled = blocked;
+    for (const element of document.querySelectorAll(`.actuator[data-group="${group}"] :is(button, input, select)`)) element.disabled = blocked;
   }
 }
+function olderControlState(L) {
+  if (!state.latest) return false;
+  const currentId = state.latest.control_telemetry_id ?? state.latest.id;
+  const incomingId = L.control_telemetry_id ?? L.id;
+  return incomingId < currentId || (incomingId === currentId &&
+    (L.control_ack_ts ?? 0) < (state.latest.control_ack_ts ?? 0));
+}
 function renderLatest(L) {
+  if (olderControlState(L)) return;
   state.latest = L;
   $("temperature").textContent = fmt(L.temperature,2); $("humidity").textContent = fmt(L.humidity,1); $("co2").textContent = fmt(L.co2,0);
   $("targetTemperature").textContent = fmt(L.target_temperature,1);
@@ -117,17 +125,18 @@ function renderLatest(L) {
   connection.className = "connection " + (L.ws_connected ? "good" : L.online ? "warn" : "muted");
   $("controlHint").textContent = L.ws_connected ? "点击操作，设备回执确认执行" : "远控未连接，控制暂不可用";
   pill("heaterState",L.heater_on,"已启用","已停用"); pill("lightState",L.light,"已开启","已关闭"); pill("fanState",L.fan,"运行中","已停止"); pill("valveState",L.valve_enabled,"自动控制允许","自动控制停用");
-  $("heaterPower").textContent = fmt(L.heater_pct,0); $("lightValue").textContent = fmt(L.light_pct,0); $("valveActual").textContent = "实际阀门：" + (L.valve == null ? "未知" : L.valve ? "打开" : "关闭");
+  $("heaterPower").textContent = fmt(L.heater_pct,0); $("lightValue").textContent = L.light_pattern || "--"; $("valveActual").textContent = "实际阀门：" + (L.valve == null ? "未知" : L.valve ? "打开" : "关闭");
   $("fanValue").textContent = fmt(L.fan_pct,0);
   for (const [id, active, on, off] of [["heaterToggle",L.heater_on,"关闭加热","开启加热"],["lightToggle",L.light,"关闭照明","开启照明"],["fanToggle",L.fan,"关闭风扇","开启风扇"],["valveToggle",L.valve_enabled,"停用自动控制","开启自动控制"]]) {
     $(id).textContent = active ? on : off; $(id).setAttribute("aria-pressed",String(!!active));
   }
-  for (const [field, key, input] of [["temperature","target_temperature","temperatureInput"],["brightness","light_pct","brightnessInput"],["fanPower","fan_pct","fanPowerInput"]]) {
+  for (const [field, key, input] of [["temperature","target_temperature","temperatureInput"],["lightPattern","light_pattern","lightPatternSelect"],["fanPower","fan_pct","fanPowerInput"]]) {
     const submitted = state.submitted.get(field);
-    if (submitted !== undefined && L[key] === submitted && Number($(input).value) === submitted) { state.dirty.delete(field); state.submitted.delete(field); }
+    const value = field === "lightPattern" ? $(input).value : Number($(input).value);
+    if (submitted !== undefined && L[key] === submitted && value === submitted) { state.dirty.delete(field); state.submitted.delete(field); }
   }
   if (!state.dirty.has("temperature") && !state.busy.has("heater")) $("temperatureInput").value = L.target_temperature ?? "";
-  if (!state.dirty.has("brightness") && !state.busy.has("light")) { $("brightnessInput").value = L.light_pct ?? 30; $("brightnessRange").value = $("brightnessInput").value; }
+  if (!state.dirty.has("lightPattern") && !state.busy.has("light")) $("lightPatternSelect").value = L.light_pattern || "UP";
   if (!state.dirty.has("fanPower") && !state.busy.has("fan")) { $("fanPowerInput").value = L.fan_pct ?? (L.fan ? 100 : 0); $("fanPowerRange").value = $("fanPowerInput").value; }
   $("deviceLabel").textContent = L.label || state.device; $("wsState").textContent = L.ws_connected ? "已连接" : "未连接";
   $("lastReceived").textContent = dateText(L.recv_ts); $("dataAge").textContent = `${L.age_s} 秒`;
@@ -180,16 +189,28 @@ async function sendCommand(group, command, params, dirtyField) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const accepted = await response.json(); status.textContent = "等待设备执行…";
     const deadline = Date.now() + 65000;
+    let attempts = 0;
     while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve,1000));
       if (device !== state.device) return;
       const result = await api(`/api/v1/devices/${encodeURIComponent(device)}/commands/${accepted.command_id}`);
+      if (device !== state.device) return;
       if (result.status === "applied") {
-        status.textContent = "设备已执行 · 等待上报刷新实际状态";
-        if (dirtyField) { state.dirty.add(dirtyField); state.submitted.set(dirtyField,dirtyField === "temperature" ? params.value : dirtyField === "fanPower" ? params.power : params.brightness); }
-        refresh(); return;
+        status.textContent = result.control_state ? "设备已执行" : "设备已执行 · 等待上报刷新实际状态";
+        if (result.control_state && state.latest) {
+          if (dirtyField) { state.dirty.delete(dirtyField); state.submitted.delete(dirtyField); }
+          const updated = { ...state.latest, ...result.control_state,
+            control_telemetry_id:result.ack_telemetry_id, control_ack_ts:result.ack_ts,
+            heater_pct:result.control_state.heater_pwm == null ? null : result.control_state.heater_pwm / 255 * 100 };
+          state.busy.delete(group);
+          renderLatest(olderControlState(updated) ? state.latest : updated);
+        } else {
+          if (dirtyField) { state.dirty.add(dirtyField); state.submitted.set(dirtyField,params.value ?? params.power ?? params.pattern); }
+          refresh();
+        }
+        return;
       }
       if (["rejected","expired"].includes(result.status)) { status.textContent = "设备未执行：" + (result.ack_reason || (result.status === "expired" ? "命令过期" : "设备拒绝")); return; }
+      await new Promise(resolve => setTimeout(resolve, attempts++ < 5 ? 200 : 1000));
     }
     status.textContent = "等待回执超时，请检查设备连接";
   } catch (error) { status.textContent = "命令失败：" + error.message; }
@@ -197,17 +218,15 @@ async function sendCommand(group, command, params, dirtyField) {
 }
 $("temperatureInput").addEventListener("input",() => state.dirty.add("temperature"));
 $("temperatureForm").addEventListener("submit",event => { event.preventDefault(); sendCommand("heater","set_temperature",{ value:Number($("temperatureInput").value) },"temperature"); });
-for (const id of ["brightnessRange","brightnessInput"]) $(id).addEventListener("input",() => { state.dirty.add("brightness"); $(id === "brightnessInput" ? "brightnessRange" : "brightnessInput").value = $(id).value; });
-$("brightnessForm").addEventListener("submit",event => { event.preventDefault(); sendCommand("light","set_light",{ enabled:!!state.latest?.light, brightness:Number($("brightnessInput").value) },"brightness"); });
+$("lightPatternSelect").addEventListener("input",() => state.dirty.add("lightPattern"));
+$("lightPatternForm").addEventListener("submit",event => { event.preventDefault(); sendCommand("light","set_light_pattern",{ pattern:$("lightPatternSelect").value },"lightPattern"); });
 for (const id of ["fanPowerRange","fanPowerInput"]) $(id).addEventListener("input",() => { state.dirty.add("fanPower"); $(id === "fanPowerInput" ? "fanPowerRange" : "fanPowerInput").value = $(id).value; });
 $("fanPowerForm").addEventListener("submit",event => { event.preventDefault(); const power = Number($("fanPowerInput").value); sendCommand("fan","set_fan",{ enabled:power > 0, power },"fanPower"); });
 for (const button of document.querySelectorAll("[data-toggle]")) button.addEventListener("click",() => {
   const group = button.dataset.group, fields = { heater:"heater_on", light:"light", fan:"fan", valve:"valve_enabled" };
   const enabled = !state.latest?.[fields[group]], params = { enabled };
   if (group === "light") {
-    if (!$("brightnessInput").reportValidity()) return;
-    params.brightness = Number($("brightnessInput").value);
-    if (enabled && params.brightness === 0) { $("lightStatus").textContent = "开启照明前请设置大于 0 的亮度"; return; }
+    params.brightness = enabled ? 100 : 0;
   }
   sendCommand(group,button.dataset.toggle,params);
 });

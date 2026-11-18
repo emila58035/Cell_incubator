@@ -140,6 +140,7 @@ try:
         "heater_pwm": 128,
         "light": False,
         "light_pct": 0,
+        "light_pattern": "UP",
         "fan": True,
         "fan_pct": 60,
         "valve": False,
@@ -182,6 +183,7 @@ try:
     check("co2 stored without conversion", L["co2"] == 51000, L["co2"])
     check("heater_pwm stored", L["heater_pwm"] == 128)
     check("fan_pct migrated and stored", L["fan_pct"] == 60)
+    check("light pattern stored", L["light_pattern"] == "UP")
     check("heater_pct derived (128/255)", L["heater_pct"] == 50.2, L["heater_pct"])
     check("device online", L["online"] is True)
     check("label taken from the token file", L["label"] == "box one", L["label"])
@@ -197,6 +199,7 @@ try:
     check("out-of-range co2 -> 400", post({**BASE, "co2": 9999999})[0] == 400)
     check("out-of-range rssi -> 400", post({**BASE, "rssi": 5})[0] == 400)
     check("negative fan_pct -> 400", post({**BASE, "fan_pct": -1})[0] == 400)
+    check("invalid light pattern -> 400", post({**BASE, "light_pattern": "DIAGONAL"})[0] == 400)
     check("fan_pct over 100 -> 400", post({**BASE, "fan_pct": 101})[0] == 400)
     check("oversized device_id -> 400", post({**BASE, "device_id": "x" * 65})[0] == 400)
     check("minimal payload accepted -> 204", post({"device_id": "incubator-001"})[0] == 204)

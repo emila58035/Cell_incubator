@@ -63,23 +63,15 @@ void InputManager::update(uint32_t now, SystemState &state) {
         Serial.printf("[INPUT] Set temperature=%.1f C\n", state.setpoint);
         break;
       case SettingsItem::Light: {
-        const uint8_t previousBrightness = state.lightBrightness;
-        const bool previouslyEnabled = state.lightEnabled;
-        const int startingBrightness = state.lightEnabled
-                                           ? state.lightBrightness
-                                           : 0;
-        const int brightness = constrain(
-            startingBrightness + steps * Config::LightBrightnessStep, 0, 100);
-        state.lightBrightness = brightness;
-        state.lightEnabled = brightness > 0;
-        if (state.lightBrightness != previousBrightness ||
-            state.lightEnabled != previouslyEnabled) {
-          state.settingsDirty = true;
-          state.settingsSaveFailed = false;
-        }
+        constexpr int patternCount = static_cast<int>(LightPattern::Full) + 1;
+        const int current = static_cast<int>(state.lightPattern);
+        state.lightPattern = static_cast<LightPattern>(
+            (current + steps % patternCount + patternCount) % patternCount);
+        state.settingsDirty = true;
+        state.settingsSaveFailed = false;
         state.markDisplayDirty();
-        Serial.printf("[INPUT] Light brightness=%u%%\n",
-                      state.lightBrightness);
+        Serial.printf("[INPUT] Light pattern=%s\n",
+                      lightPatternName(state.lightPattern));
         break;
       }
       case SettingsItem::Fan: {
@@ -125,16 +117,11 @@ void InputManager::update(uint32_t now, SystemState &state) {
                         state.heatingEnabled ? "ON" : "OFF");
           break;
         case SettingsItem::Light:
-          if (state.lightEnabled) {
-            state.lightEnabled = false;
-            state.lightBrightness = 0;
-          } else {
-            state.lightEnabled = true;
-            state.lightBrightness = 100;
-          }
-          Serial.printf("[INPUT] Light=%s, brightness=%u%%\n",
+          state.lightEnabled = !state.lightEnabled;
+          state.lightBrightness = state.lightEnabled ? 100 : 0;
+          Serial.printf("[INPUT] Light=%s, pattern=%s\n",
                         state.lightEnabled ? "ON" : "OFF",
-                        state.lightBrightness);
+                        lightPatternName(state.lightPattern));
           state.settingsDirty = true;
           state.settingsSaveFailed = false;
           break;

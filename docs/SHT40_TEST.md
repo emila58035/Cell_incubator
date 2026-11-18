@@ -1,7 +1,6 @@
-# SHT40 替换测试
+# SHT40 默认固件与实机检查
 
-`sht40_test` 环境使用 Sensirion 官方 `Sensirion I2C SHT4x` 库替代 AHT20，
-同时读取温度和湿度。默认环境仍使用 AHT20，`sim` 环境仍使用模拟数据。
+默认的 `sht40_test` 环境使用 Sensirion 官方 `Sensirion I2C SHT4x` 库读取温度和湿度。
 
 ## 接线和采样
 
@@ -24,12 +23,12 @@
 在项目根目录使用 PowerShell 执行：
 
 ```powershell
-& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' run -e sht40_test
-& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' run -e sht40_test -t upload
+& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' run
+& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' run -t upload
 & 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' device monitor -b 115200
 ```
 
-恢复 AHT20 时，将编译和烧录命令的环境改为 `adafruit_feather_esp32s3`。
+恢复 AHT20 时，在编译和烧录命令中加上 `-e adafruit_feather_esp32s3`。
 
 ## 实机检查
 

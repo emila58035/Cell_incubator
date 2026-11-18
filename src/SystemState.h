@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "LightPattern.h"
 
 enum class SettingsItem : uint8_t {
   SetTemperature,
@@ -29,7 +30,8 @@ struct SystemState {
   uint32_t heaterDuty;
   bool heatingEnabled;
   bool lightEnabled;
-  uint8_t lightBrightness;
+  uint8_t lightBrightness;  // Legacy telemetry: on=100, off=0.
+  LightPattern lightPattern;
   bool fanEnabled;
   uint8_t fanPower;
   bool valveEnabled;

@@ -42,10 +42,14 @@ class CameraAPI:
         photos_dir: Path,
         wall_clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
+        set_pattern: Callable[[str], Any] | None = None,
     ) -> None:
         self.database = database
         self.wall_clock = wall_clock
         self.monotonic = monotonic
+        self.set_pattern = set_pattern
+        self.dpc_task: asyncio.Task | None = None
+        self.capture_mode_lock = asyncio.Lock()
         self.device_id = os.environ.get("INCUBATOR_CAMERA_ID", "camera-001")
         self.photos_dir = photos_dir
         # Development defaults; tune these with the eventual camera hardware.
@@ -67,6 +71,9 @@ class CameraAPI:
         self.router = APIRouter()
         self.router.add_api_websocket_route("/api/v1/camera-stream", self.stream)
         self.router.add_api_route("/api/v1/camera/status", self.status, methods=["GET"])
+        self.router.add_api_route("/api/v1/camera/dpc", self.start_dpc, methods=["POST"])
+        self.router.add_api_route("/api/v1/camera/dpc/{sequence_id}", self.dpc_result, methods=["GET"])
+        self.router.add_api_route("/api/v1/camera/ordinary", self.ordinary_capture, methods=["POST"])
         self.router.add_api_route("/api/v1/camera/schedule", self.schedule, methods=["GET"])
         self.router.add_api_route("/api/v1/camera/schedule", self.update_schedule, methods=["PUT"])
         self.router.add_api_route(
@@ -120,6 +127,11 @@ class CameraAPI:
                 "WHERE status IN ('pending', 'capturing', 'uploading')",
                 (self.wall_clock(),),
             )
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(camera_captures)")}
+            for name, declaration in (("dpc_sequence_id", "TEXT"), ("dpc_step", "INTEGER"), ("light_pattern", "TEXT")):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE camera_captures ADD COLUMN {name} {declaration}")
+            conn.execute("CREATE TABLE IF NOT EXISTS dpc_sequences (sequence_id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at REAL NOT NULL, finished_at REAL, reason TEXT)")
             row = conn.execute("SELECT enabled, interval_s FROM camera_schedule WHERE id = 1").fetchone()
         self.schedule_enabled = bool(row["enabled"])
         self.interval_s = row["interval_s"]
@@ -247,7 +259,9 @@ class CameraAPI:
     async def capture(self) -> dict[str, Any]:
         return await self.create_capture("manual")
 
-    async def create_capture(self, source: Literal["manual", "scheduled"]) -> dict[str, Any]:
+    async def create_capture(self, source: Literal["manual", "scheduled", "dpc"],
+                             sequence_id: str | None = None, step: int | None = None,
+                             pattern: str | None = None) -> dict[str, Any]:
         task_id = str(uuid.uuid4())
         reason = None
         code = 409
@@ -255,16 +269,18 @@ class CameraAPI:
             reason, code = "camera_offline", 503
         elif not self.ready:
             reason = "camera_not_ready"
-        elif self.device_busy or self.active_task_id is not None or self.upload_task_id is not None:
+        elif ((source != "dpc" and self.dpc_task is not None and not self.dpc_task.done())
+              or self.device_busy or self.active_task_id is not None or self.upload_task_id is not None):
             reason = "camera_busy"
         with self.connection() as conn, conn:
             conn.execute(
                 "INSERT INTO camera_captures "
-                "(task_id, device_id, source, status, created_at, finished_at, reason) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "(task_id, device_id, source, status, created_at, finished_at, reason, dpc_sequence_id, dpc_step, light_pattern) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (task_id, self.device_id, source,
                  ("skipped" if source == "scheduled" else "failed") if reason else "pending",
-                 self.wall_clock(), self.wall_clock() if reason else None, reason),
+                 self.wall_clock(), self.wall_clock() if reason else None, reason,
+                 sequence_id, step, pattern),
             )
         if reason:
             if source == "scheduled":
@@ -286,6 +302,72 @@ class CameraAPI:
             if source == "manual":
                 raise HTTPException(503, {"task_id": task_id, "reason": "camera_disconnected"})
         return await self.task(task_id)
+
+    async def start_dpc(self, request: Request) -> dict[str, Any]:
+        if request.headers.get("x-requested-with") != "dashboard":
+            raise HTTPException(403, "missing control request header")
+        if self.dpc_task is not None and not self.dpc_task.done():
+            raise HTTPException(409, "DPC sequence already running")
+        if self.set_pattern is None:
+            raise HTTPException(503, "pattern control unavailable")
+        sequence_id = str(uuid.uuid4())
+        with self.connection() as conn, conn:
+            conn.execute("INSERT INTO dpc_sequences (sequence_id, status, created_at) VALUES (?, 'running', ?)",
+                         (sequence_id, self.wall_clock()))
+        if self.device_busy or self.active_task_id is not None or not self.ready:
+            with self.connection() as conn, conn:
+                conn.execute("DELETE FROM dpc_sequences WHERE sequence_id=?", (sequence_id,))
+            raise HTTPException(409, "camera is busy or not ready")
+        self.dpc_task = asyncio.create_task(self.run_dpc(sequence_id))
+        return {"sequence_id": sequence_id, "status": "running"}
+
+    async def ordinary_capture(self, request: Request) -> dict[str, Any]:
+        if request.headers.get("x-requested-with") != "dashboard":
+            raise HTTPException(403, "missing control request header")
+        if self.set_pattern is None:
+            raise HTTPException(503, "pattern control unavailable")
+        async with self.capture_mode_lock:
+            await self.set_pattern("FULL")
+            return await self.capture()
+
+    async def run_dpc(self, sequence_id: str) -> None:
+        try:
+            async with self.capture_mode_lock:
+                if self.device_busy or self.active_task_id is not None or not self.ready:
+                    raise RuntimeError("camera is busy or not ready")
+                for step, pattern in enumerate(("UP", "DOWN", "LEFT", "RIGHT")):
+                    await self.set_pattern(pattern)
+                    task = await self.create_capture("dpc", sequence_id, step, pattern)
+                    while True:
+                        current = await self.task(task["task_id"])
+                        if current["status"] == "completed":
+                            break
+                        if current["status"] in {"failed", "skipped"}:
+                            raise RuntimeError(current.get("reason") or current["status"])
+                        await asyncio.sleep(0.1)
+            with self.connection() as conn, conn:
+                conn.execute("UPDATE dpc_sequences SET status='completed', finished_at=? WHERE sequence_id=?",
+                             (self.wall_clock(), sequence_id))
+        except Exception as exc:
+            with self.connection() as conn, conn:
+                conn.execute("UPDATE dpc_sequences SET status='failed', finished_at=?, reason=? WHERE sequence_id=?",
+                             (self.wall_clock(), str(exc)[:512], sequence_id))
+
+    async def dpc_result(self, sequence_id: str) -> dict[str, Any]:
+        with self.connection() as conn:
+            sequence = conn.execute("SELECT * FROM dpc_sequences WHERE sequence_id=?", (sequence_id,)).fetchone()
+            if sequence is None:
+                raise HTTPException(404, "DPC sequence not found")
+            rows = conn.execute(
+                "SELECT c.dpc_step AS step, c.light_pattern AS pattern, c.status AS capture_status, "
+                "c.reason, p.photo_id, p.captured_at, p.filename FROM camera_captures c "
+                "LEFT JOIN camera_photos p ON p.task_id=c.task_id WHERE c.dpc_sequence_id=? ORDER BY c.dpc_step",
+                (sequence_id,),
+            ).fetchall()
+        return {**dict(sequence), "steps": [
+            {**dict(row), "file_url": f"/api/v1/camera/photos/{row['photo_id']}/file" if row['photo_id'] else None}
+            for row in rows
+        ], "reconstruction": None}
 
     async def stream(self, websocket: WebSocket) -> None:
         if self.websocket_authenticate(websocket) != self.device_id:

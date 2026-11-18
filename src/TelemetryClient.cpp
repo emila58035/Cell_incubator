@@ -21,6 +21,22 @@ void jsonFloat(char *out, size_t size, float value, int decimals) {
   snprintf(out, size, "%.*f", decimals, (double)value);
 }
 
+void formatControlState(const TelemetrySample &sample, char (&out)[224]) {
+  char setpointText[16];
+  jsonFloat(setpointText, sizeof(setpointText), sample.setpoint, 2);
+  snprintf(out, sizeof(out),
+           "\"target_temperature\":%s,\"heater_on\":%s,\"heater_pwm\":%lu,"
+           "\"light\":%s,\"light_pct\":%u,\"light_pattern\":\"%s\","
+           "\"fan\":%s,\"fan_pct\":%u,\"valve_enabled\":%s,\"valve\":%s",
+           setpointText, jsonBool(sample.flags & TelemetryHeatingEnabled),
+           (unsigned long)sample.heaterDuty,
+           jsonBool(sample.flags & TelemetryLightEnabled),
+           (unsigned)sample.lightBrightness,
+           lightPatternName(static_cast<LightPattern>(sample.lightPattern)),
+           jsonBool(sample.flags & TelemetryFanEnabled), (unsigned)sample.fanPower,
+           jsonBool(sample.flags & TelemetryValveEnabled), jsonBool(sample.valveOpen));
+}
+
 bool jsonString(const char *json, const char *key, char *out, size_t size) {
   char marker[40];
   snprintf(marker, sizeof(marker), "\"%s\":\"", key);
@@ -136,6 +152,7 @@ void TelemetryClient::taskLoop() {
     if (websocket_ == nullptr || !esp_websocket_client_is_connected(websocket_)) {
       continue;
     }
+    sendPendingAck();
     if ((int32_t)(now - nextReportMs) >= 0) {
       nextReportMs = now + NetworkConfig::ReportIntervalMs;
       sendTelemetry(now);
@@ -144,16 +161,19 @@ void TelemetryClient::taskLoop() {
       lastHeartbeatMs_ = now;
       sendHeartbeat(now);
     }
-    sendPendingAck();
   }
 }
 
-void TelemetryClient::update(uint32_t now, SystemState &state) {
-  applyPendingCommand(state);
+void TelemetryClient::update(uint32_t now, const SystemState &state,
+                            bool commandApplied) {
   publish(now, state);
+  if (!commandApplied) return;
+  portENTER_CRITICAL(&commandMux_);
+  ackPending_ = true;
+  portEXIT_CRITICAL(&commandMux_);
 }
 
-void TelemetryClient::publish(uint32_t now, SystemState &state) {
+void TelemetryClient::publish(uint32_t now, const SystemState &state) {
   portENTER_CRITICAL(&mux_);
   sample_.temperature = state.temperature;
   sample_.humidity = state.humidity;
@@ -162,7 +182,9 @@ void TelemetryClient::publish(uint32_t now, SystemState &state) {
   sample_.heaterDuty = state.heaterDuty;
   sample_.uptimeS = now / 1000u;
   sample_.lightBrightness = state.lightBrightness;
+  sample_.lightPattern = static_cast<uint8_t>(state.lightPattern);
   sample_.fanPower = state.fanEnabled ? state.fanPower : 0;
+  sample_.valveOpen = state.valveOpen;
 
   uint8_t flags = 0;
   if (state.temperatureValid) {
@@ -283,10 +305,10 @@ bool TelemetryClient::buildBody(const TelemetrySample &sample,
                                 char *out, size_t size, int &length) {
   char temperatureText[16];
   char humidityText[16];
-  char setpointText[16];
+  char controls[224];
   jsonFloat(temperatureText, sizeof(temperatureText), sample.temperature, 2);
   jsonFloat(humidityText, sizeof(humidityText), sample.humidity, 2);
-  jsonFloat(setpointText, sizeof(setpointText), sample.setpoint, 2);
+  formatControlState(sample, controls);
 
   const int written = snprintf(
       out, size,
@@ -294,10 +316,7 @@ bool TelemetryClient::buildBody(const TelemetrySample &sample,
       "\"temperature\":%s,\"temperature_ok\":%s,"
       "\"humidity\":%s,\"humidity_ok\":%s,"
       "\"co2\":%lu,\"co2_ok\":%s,\"co2_available\":%s,"
-      "\"target_temperature\":%s,"
-      "\"heater_on\":%s,\"heater_pwm\":%lu,"
-      "\"light\":%s,\"light_pct\":%u,"
-      "\"fan\":%s,\"fan_pct\":%u,\"valve_enabled\":%s,\"valve\":%s,"
+      "%s,"
       "\"rssi\":%d,"
       "\"heap_free\":%lu,\"heap_min\":%lu,\"heap_int\":%lu}",
       NetworkConfig::DeviceId, (unsigned long)sample.uptimeS,
@@ -306,15 +325,7 @@ bool TelemetryClient::buildBody(const TelemetrySample &sample,
       humidityText, jsonBool(sample.flags & TelemetryHumidityValid),
       (unsigned long)sample.co2, jsonBool(sample.flags & TelemetryCo2Valid),
       jsonBool(sample.flags & TelemetryCo2Available),
-      setpointText,
-      jsonBool(sample.flags & TelemetryHeatingEnabled),
-      (unsigned long)sample.heaterDuty,
-      jsonBool(sample.flags & TelemetryLightEnabled),
-      (unsigned)sample.lightBrightness,
-      jsonBool(sample.flags & TelemetryFanEnabled),
-      (unsigned)sample.fanPower,
-      jsonBool(sample.flags & TelemetryValveEnabled),
-      jsonBool(sample.flags & TelemetryValveEnabled), (int)diagnostics.rssi,
+      controls, (int)diagnostics.rssi,
       (unsigned long)diagnostics.heapFree, (unsigned long)diagnostics.heapMin,
       (unsigned long)diagnostics.heapInt);
 
@@ -409,10 +420,6 @@ void TelemetryClient::handleWebsocketEvent(
   if (strstr(json, "\"type\":\"command\"") == nullptr) return;
   PendingCommand command;
   if (!jsonString(json, "command_id", command.id, sizeof(command.id))) return;
-  portENTER_CRITICAL(&commandMux_);
-  const bool duplicate = strcmp(command.id, lastCommandId_) == 0;
-  portEXIT_CRITICAL(&commandMux_);
-  if (duplicate) return;
   char commandName[32];
   if (!jsonString(json, "command", commandName, sizeof(commandName))) return;
   if (strcmp(commandName, "set_temperature") == 0) {
@@ -432,6 +439,16 @@ void TelemetryClient::handleWebsocketEvent(
       if (brightness < 0 || brightness > 100) return;
       command.brightness = (uint8_t)brightness;
     }
+  } else if (strcmp(commandName, "set_light_pattern") == 0) {
+    char pattern[12];
+    if (!jsonString(json, "pattern", pattern, sizeof(pattern))) return;
+    if (strcmp(pattern, "UP") == 0) command.lightPattern = LightPattern::Up;
+    else if (strcmp(pattern, "DOWN") == 0) command.lightPattern = LightPattern::Down;
+    else if (strcmp(pattern, "LEFT") == 0) command.lightPattern = LightPattern::Left;
+    else if (strcmp(pattern, "RIGHT") == 0) command.lightPattern = LightPattern::Right;
+    else if (strcmp(pattern, "FULL") == 0) command.lightPattern = LightPattern::Full;
+    else return;
+    command.type = CommandSetLightPattern;
   } else if (strcmp(commandName, "set_fan") == 0) {
     command.type = CommandSetFan;
     if (!jsonBoolValue(json, "enabled", command.enabled)) return;
@@ -448,30 +465,34 @@ void TelemetryClient::handleWebsocketEvent(
     return;
   }
   portENTER_CRITICAL(&commandMux_);
-  if (!commandPending_) {
+  const bool duplicate = strcmp(command.id, lastCommandId_) == 0 ||
+                         (commandPending_ && strcmp(command.id, pendingCommand_.id) == 0);
+  const bool busy = commandPending_ && !duplicate;
+  if (!commandPending_ && !duplicate) {
     pendingCommand_ = command;
     commandPending_ = true;
-  } else {
-    strncpy(ackId_, command.id, sizeof(ackId_) - 1);
-    ackId_[sizeof(ackId_) - 1] = '\0';
-    ackApplied_ = false;
-    snprintf(ackReason_, sizeof(ackReason_), "busy");
-    ackPending_ = true;
   }
   portEXIT_CRITICAL(&commandMux_);
+  if (busy) {
+    char message[160];
+    const int length = snprintf(message, sizeof(message),
+                                "{\"type\":\"command_ack\",\"command_id\":\"%s\","
+                                "\"status\":\"rejected\",\"reason\":\"busy\"}", command.id);
+    esp_websocket_client_send_text(websocket_, message, length, pdMS_TO_TICKS(1000));
+  }
 }
 
-void TelemetryClient::applyPendingCommand(SystemState &state) {
+bool TelemetryClient::applyPendingCommand(SystemState &state) {
   PendingCommand command;
   portENTER_CRITICAL(&commandMux_);
-  if (!commandPending_) {
+  if (!commandPending_ || ackPending_) {
     portEXIT_CRITICAL(&commandMux_);
-    return;
+    return false;
   }
   command = pendingCommand_;
   commandPending_ = false;
+  memcpy(lastCommandId_, command.id, sizeof(lastCommandId_));
   portEXIT_CRITICAL(&commandMux_);
-  bool applied = true;
   switch (command.type) {
     case CommandSetTemperature:
       state.setpoint = constrain((double)command.temperature,
@@ -482,7 +503,10 @@ void TelemetryClient::applyPendingCommand(SystemState &state) {
       break;
     case CommandSetLight:
       state.lightEnabled = command.enabled && command.brightness > 0;
-      state.lightBrightness = command.brightness;
+      state.lightBrightness = state.lightEnabled ? 100 : 0;
+      break;
+    case CommandSetLightPattern:
+      state.lightPattern = command.lightPattern;
       break;
     case CommandSetFan:
       state.fanPower = command.enabled ? command.fanPower : 0;
@@ -491,51 +515,35 @@ void TelemetryClient::applyPendingCommand(SystemState &state) {
     case CommandSetValve:
       state.valveEnabled = command.enabled;
       break;
-    default:
-      applied = false;
-      break;
+    case CommandNone:
+      return false;
   }
-  if (applied) {
-    state.settingsDirty = true;
-    state.settingsSaveRequested = true;
-    state.settingsSaveFailed = false;
-    state.markDisplayDirty();
-  }
-  portENTER_CRITICAL(&commandMux_);
-  strncpy(ackId_, command.id, sizeof(ackId_) - 1);
-  ackId_[sizeof(ackId_) - 1] = '\0';
-  strncpy(lastCommandId_, command.id, sizeof(lastCommandId_) - 1);
-  lastCommandId_[sizeof(lastCommandId_) - 1] = '\0';
-  ackApplied_ = applied;
-  snprintf(ackReason_, sizeof(ackReason_), "%s", applied ? "" : "unsupported_command");
-  ackPending_ = true;
-  portEXIT_CRITICAL(&commandMux_);
+  state.settingsDirty = true;
+  state.settingsSaveRequested = true;
+  state.settingsSaveFailed = false;
+  state.markDisplayDirty();
+  return true;
 }
 
 void TelemetryClient::sendPendingAck() {
   char id[40];
-  char reason[48];
-  bool applied;
   portENTER_CRITICAL(&commandMux_);
   if (!ackPending_) {
     portEXIT_CRITICAL(&commandMux_);
     return;
   }
-  strncpy(id, ackId_, sizeof(id));
-  strncpy(reason, ackReason_, sizeof(reason));
-  applied = ackApplied_;
-  ackPending_ = false;
+  memcpy(id, lastCommandId_, sizeof(id));
   portEXIT_CRITICAL(&commandMux_);
-  char message[180];
-  int length;
-  if (applied) {
-    length = snprintf(message, sizeof(message),
-                       "{\"type\":\"command_ack\",\"command_id\":\"%s\",\"status\":\"applied\"}", id);
-  } else {
-    length = snprintf(message, sizeof(message),
-                       "{\"type\":\"command_ack\",\"command_id\":\"%s\",\"status\":\"rejected\",\"reason\":\"%s\"}",
-                       id, reason);
+  char controls[224];
+  formatControlState(takeSnapshot(), controls);
+  char message[352];
+  const int length = snprintf(message, sizeof(message),
+                              "{\"type\":\"command_ack\",\"command_id\":\"%s\","
+                              "\"status\":\"applied\",\"control_state\":{%s}}", id, controls);
+  if (esp_websocket_client_send_text(websocket_, message, length,
+                                     pdMS_TO_TICKS(1000)) == length) {
+    portENTER_CRITICAL(&commandMux_);
+    ackPending_ = false;
+    portEXIT_CRITICAL(&commandMux_);
   }
-  esp_websocket_client_send_text(websocket_, message, length,
-                                 pdMS_TO_TICKS(1000));
 }

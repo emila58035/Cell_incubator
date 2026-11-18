@@ -28,10 +28,11 @@ dialog { width:min(1000px,96vw); max-height:94vh; border:1px solid var(--line); 
 <p id="message" role="status"></p>
 <div class="device-bar row" aria-label="相机设备状态"><div class="tools"><strong>相机设备</strong><span id="online" class="badge muted">连接中</span></div><span id="deviceStatus" class="muted" role="status">等待设备状态</span></div>
 <div class="controls" aria-label="拍照控制">
-<section class="control-card" aria-labelledby="manualTitle"><div class="stack"><div><p class="eyebrow">MANUAL CAPTURE</p><h2 id="manualTitle">手动拍照</h2></div><p class="muted">需要时拍摄一张，完成后自动更新最新照片。</p><button id="capture" class="primary" type="button" disabled>拍摄一张</button><ol id="captureSteps" class="steps" aria-label="手动拍照进度"><li>请求已发送</li><li>正在拍摄</li><li>正在上传</li><li>拍照完成</li></ol><div class="result"><p class="muted">最近一次手动拍照</p><p id="taskStatus" role="status">暂无手动拍照记录</p><p id="manualTime" class="muted"></p></div></div></section>
+<section class="control-card" aria-labelledby="manualTitle"><div class="stack"><div><p class="eyebrow">CAPTURE</p><h2 id="manualTitle">拍照</h2></div><label for="captureMode">拍照形式</label><select id="captureMode"><option value="ordinary">普通照明（全亮）</option><option value="dpc">DPC 四方向</option></select><p class="muted">普通模式拍摄一张；DPC 模式依次拍摄 UP、DOWN、LEFT、RIGHT。</p><button id="capture" class="primary" type="button" disabled>拍摄一张</button><ol id="captureSteps" class="steps" aria-label="手动拍照进度"><li>请求已发送</li><li>正在拍摄</li><li>正在上传</li><li>拍照完成</li></ol><div class="result"><p class="muted">最近一次拍照</p><p id="taskStatus" role="status">暂无拍照记录</p><p id="manualTime" class="muted"></p></div></div></section>
 <section class="control-card" aria-labelledby="scheduleTitle"><form id="scheduleForm" class="stack"><div class="row"><div><p class="eyebrow">INTERVAL CAPTURE</p><h2 id="scheduleTitle">定时拍照</h2></div><span id="scheduleStatus" class="badge muted" role="status">读取中</span></div><div class="countdown-panel"><p id="scheduleCadence" class="muted">自动拍摄计划</p><p id="nextCapture">尚未启用</p><p id="nextCaptureTime" class="muted"></p></div><label class="switch-label"><input id="enabled" type="checkbox" role="switch">启用定时拍照</label><div class="schedule-fields"><label>拍照间隔<select id="intervalPreset"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="300">5 分钟</option><option value="600" selected>10 分钟</option><option value="custom">自定义</option></select></label><label>间隔（秒）<input id="interval" type="number" min="1" step="1" value="600" required></label></div><div class="row"><button id="saveSchedule" type="submit">开启定时拍照</button><span id="scheduleDirty" class="warn" role="status"></span></div><div class="result"><p id="scheduledTaskStatus" role="status">暂无定时拍照记录</p><p id="scheduledSuccess" class="muted">最近成功：暂无</p></div><p class="muted">启用时立即尝试一次；忙或离线时跳过，不补拍。</p></form></section>
 </div>
 <section aria-label="最新照片"><div class="row"><h2>最新照片</h2><time id="latestTime" class="muted"></time></div><p id="latestEmpty" class="empty">暂无照片</p><button id="latestButton" type="button" aria-label="查看最新照片" hidden><img id="latestImage" alt="培养箱最新照片"></button></section>
+<section aria-label="DPC 拍摄结果"><div class="row"><h2>DPC 拍摄结果</h2><span id="dpcStatus" class="muted">尚未开始</span></div><div id="dpcPhotos" class="gallery"></div><div id="dpcReconstruction" class="result" hidden><h2>重建图</h2><p class="muted">待接入 DPC 重建算法</p></div></section>
 <section aria-label="历史照片"><div class="row"><h2>历史照片</h2><div class="tools"><label><input id="selectPage" type="checkbox"> 全选当前页</label><button id="delete" type="button" disabled>删除所选</button></div></div><div id="gallery" class="gallery"></div><p id="galleryEmpty" class="empty">暂无照片</p><div class="tools pager"><button id="prev" type="button" disabled>上一页</button><span id="pageInfo" class="muted">第 1 页</span><button id="next" type="button" disabled>下一页</button></div></section>
 <footer>照片按拍摄时间倒序显示；环境数据匹配拍摄前后 30 秒内最近的采样。查看调整不修改原图。</footer>
 </main>
@@ -42,7 +43,7 @@ const $ = id => document.getElementById(id);
 const dateText = ts => new Date(ts * 1000).toLocaleString("zh-CN", {hour12:false});
 const states = {pending:"等待执行",capturing:"拍摄中",uploading:"上传中",completed:"完成",failed:"失败",skipped:"已跳过"};
 const reasons = {camera_offline:"相机离线",camera_busy:"设备忙",camera_not_ready:"相机未就绪",capture_timeout:"任务超时",camera_disconnected:"相机断开连接",server_restarted:"服务器已重启",photo_not_found:"照片不存在",photo_delete_failed:"删除失败"};
-const state = {page:1,items:[],selected:new Set(),latest:null,refreshing:false,scheduleDirty:false,scheduleLoaded:false,schedule:null,statusReceivedAt:0,serverTs:0,connected:false,taskId:null,requesting:false,rotation:0,flipped:false,image:null};
+const state = {page:1,items:[],selected:new Set(),latest:null,refreshing:false,scheduleDirty:false,scheduleLoaded:false,schedule:null,statusReceivedAt:0,serverTs:0,connected:false,taskId:null,dpcId:null,requesting:false,rotation:0,flipped:false,image:null};
 function message(text, error=false) { $("message").textContent=text; $("message").className=error ? "bad" : "good"; }
 async function api(path, options={}) {
   const response = await fetch("/api/v1/camera" + path, {cache:"no-store",...options});
@@ -151,11 +152,37 @@ async function refresh() {
 }
 $("capture").onclick=async () => {
   state.requesting=true; $("capture").disabled=true; $("capture").textContent="正在发送请求…";
-  try { const task=await api("/captures",{method:"POST"}); state.taskId=task.task_id; renderManual(task); message("拍照请求已发送"); }
+  try {
+    if ($("captureMode").value === "dpc") {
+      const sequence=await api("/dpc",{...jsonOptions("POST",{}),headers:{"Content-Type":"application/json","X-Requested-With":"dashboard"}});
+      state.dpcId=sequence.sequence_id; message("DPC 序列已开始"); await refreshDpc();
+    } else {
+      const task=await api("/ordinary",{...jsonOptions("POST",{}),headers:{"Content-Type":"application/json","X-Requested-With":"dashboard"}});
+      state.taskId=task.task_id; renderManual(task); message("普通照明拍照请求已发送");
+    }
+  }
   catch (error) { if (error.taskId) state.taskId=error.taskId; message(error.message,true); }
   finally { state.requesting=false; }
   await refresh();
 };
+$("captureMode").onchange=() => { $("capture").textContent=$("captureMode").value === "dpc" ? "开始 DPC 拍摄" : "拍摄一张"; };
+async function refreshDpc() {
+  if (!state.dpcId) return;
+  try {
+    const result=await api("/dpc/" + encodeURIComponent(state.dpcId));
+    $("dpcStatus").textContent=result.status === "failed" ? "拍摄失败 · " + (result.reason || "") : result.status === "completed" ? "拍摄完成" : "拍摄中";
+    $("dpcPhotos").replaceChildren();
+    for (const step of result.steps) {
+      const card=document.createElement("article"); card.className="photo";
+      const title=document.createElement("strong"); title.textContent=step.pattern || "等待步骤"; card.append(title);
+      if (step.file_url) { const image=document.createElement("img"); image.src=step.file_url; image.alt=step.pattern + " 原始照片"; card.append(image); }
+      else { const status=document.createElement("p"); status.className="muted"; status.textContent=step.reason || step.capture_status || "等待拍摄"; card.append(status); }
+      $("dpcPhotos").append(card);
+    }
+    $("dpcReconstruction").hidden=result.status !== "completed";
+    if (result.status === "completed" || result.status === "failed") state.dpcId=null;
+  } catch (error) { $("dpcStatus").textContent=error.message; }
+}
 $("scheduleForm").oninput=event => {
   if (event.target.id === "intervalPreset" && event.target.value !== "custom") $("interval").value=event.target.value;
   if (event.target.id === "interval") syncPreset();
@@ -200,7 +227,7 @@ $("rotate").onclick=() => { state.rotation=(state.rotation+90)%360; drawPhoto();
 $("flip").onclick=() => { state.flipped=!state.flipped; $("flip").setAttribute("aria-pressed",String(state.flipped)); drawPhoto(); };
 $("resetView").onclick=resetView;
 for (const id of ["zoom","cropX","cropY"]) $(id).oninput=drawPhoto;
-refresh(); setInterval(refresh,2000); setInterval(renderCountdown,1000);
+refresh(); setInterval(refresh,2000); setInterval(refreshDpc,1000); setInterval(renderCountdown,1000);
 </script>
 </body>
 </html>
