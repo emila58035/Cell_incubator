@@ -63,7 +63,8 @@ def main() -> None:
 
         def seed(photo_id, ts, file=True):
             with closing(sqlite3.connect(root / "data.db")) as conn, conn:
-                conn.execute("INSERT INTO camera_captures VALUES (?, 'camera-001', 'manual', 'completed', ?, ?, NULL)", (photo_id, ts, ts))
+                conn.execute("INSERT INTO camera_captures (task_id, device_id, source, status, created_at, finished_at) "
+                             "VALUES (?, 'camera-001', 'manual', 'completed', ?, ?)", (photo_id, ts, ts))
                 conn.execute("INSERT INTO camera_photos VALUES (?, ?, ?, ?)", (photo_id, photo_id, ts, photo_id + ".png"))
             if file:
                 (photos / (photo_id + ".png")).write_bytes(PNG)
@@ -77,8 +78,8 @@ def main() -> None:
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(base + "/camera.html")
-                page.wait_for_function("state.initialized")
-                check("browser displays empty and offline state", page.locator("#latestEmpty").is_visible() and page.locator("#online").inner_text() == "离线" and page.locator("#capture").is_disabled())
+                page.wait_for_function("state.galleryVersion !== null")
+                check("browser displays empty and offline state", page.locator("#galleryEmpty").is_visible() and page.locator("#online").inner_text() == "相机离线" and page.locator("#capture").is_disabled())
                 for i in range(14):
                     seed(f"p{i:02}", 1000 + i)
                 with closing(sqlite3.connect(root / "data.db")) as conn, conn:
@@ -100,8 +101,8 @@ def main() -> None:
                     api("POST", "/photos/delete", {"photo_ids":[photo_id]})
 
                 page.reload()
-                page.wait_for_function("state.initialized && state.items.length === 12")
-                page.locator("#latestButton").click()
+                page.wait_for_function("state.items.length === 12")
+                page.locator("#gallery .photo button").first.click()
                 page.wait_for_function("state.image !== null")
                 check("detail shows environment and invalid humidity", "37.01" in page.locator("#environment").inner_text() and "湿度 无有效数据" in page.locator("#environment").inner_text())
                 page.locator("#rotate").click()
@@ -130,24 +131,26 @@ def main() -> None:
                 page.wait_for_function("!document.getElementById('cameraPhoto').hidden")
                 check("dashboard links to camera and latest photo", page.locator(".camera-preview a").first.get_attribute("href") == "/camera.html")
                 page.goto(base + "/camera.html")
-                page.wait_for_function("state.initialized")
+                page.wait_for_function("state.galleryVersion !== null")
                 page.locator("#interval").fill("300")
+                page.locator("#scheduleMode").select_option("dpc")
                 page.locator("#enabled").check()
                 check("unsaved schedule changes are explicit", page.locator("#scheduleDirty").inner_text() == "有未保存的修改" and page.locator("#saveSchedule").inner_text() == "开启定时拍照")
                 page.evaluate("refresh()")
-                check("polling preserves unsaved interval and switch", page.locator("#interval").input_value() == "300" and page.locator("#enabled").is_checked())
+                check("polling preserves unsaved interval, mode and switch", page.locator("#interval").input_value() == "300" and page.locator("#scheduleMode").input_value() == "dpc" and page.locator("#enabled").is_checked())
                 page.locator("#saveSchedule").click()
-                page.wait_for_function("!state.scheduleDirty && document.getElementById('message').textContent === '定时配置已保存'")
-                check("browser saves interval schedule", api("GET", "/schedule")["interval_s"] == 300)
-                check("offline scheduled attempt stays in its own card", "相机离线" in page.locator("#scheduledTaskStatus").inner_text() and page.locator("#taskStatus").inner_text() == "完成")
+                page.wait_for_function("!state.saving && !state.scheduleDirty && document.getElementById('message').textContent === '定时计划已保存'")
+                schedule = api("GET", "/schedule")
+                check("browser saves interval and DPC mode", schedule["interval_s"] == 300 and schedule["mode"] == "dpc")
+                check("offline scheduled attempt is visible", "相机离线" in page.locator("#scheduledTaskStatus").inner_text() and "已跳过" in page.locator("#runStatus").inner_text())
                 page.locator("#intervalPreset").select_option("60")
                 check("interval preset fills seconds", page.locator("#interval").input_value() == "60")
                 page.locator("#interval").fill("75")
                 check("custom seconds select custom preset", page.locator("#intervalPreset").input_value() == "custom")
                 page.reload()
-                page.wait_for_function("state.initialized")
-                check("reload restores each capture source independently", page.locator("#taskStatus").inner_text() == "完成" and "已跳过" in page.locator("#scheduledTaskStatus").inner_text() and page.locator("#scheduleStatus").inner_text() == "已启用")
-                api("PUT", "/schedule", {"enabled":False,"interval_s":300})
+                page.wait_for_function("state.galleryVersion !== null")
+                check("reload restores schedule independently of manual mode", page.locator("#captureMode").input_value() == "ordinary" and page.locator("#scheduleMode").input_value() == "dpc" and page.locator("#scheduleStatus").inner_text() == "已启用")
+                api("PUT", "/schedule", {"enabled":False,"interval_s":300,"mode":"ordinary"})
                 image_path = root / "simulated.png"
                 image_path.write_bytes(PNG)
                 with (root / "simulator.log").open("wb") as log:
@@ -157,17 +160,19 @@ def main() -> None:
                         env={**os.environ,"INCUBATOR_CAMERA_TOKEN":TOKEN}, stdout=log, stderr=log,
                     )
                 page.wait_for_function("!document.getElementById('capture').disabled")
+                page.locator("#captureMode").select_option("dpc")
+                check("DPC requires a lighting connection", page.locator("#capture").is_disabled() and "照明" in page.locator("#captureHelp").inner_text())
+                page.locator("#captureMode").select_option("ordinary")
                 page.locator("#capture").click()
-                page.wait_for_function("document.getElementById('taskStatus').textContent.includes('完成') && state.latest.captured_at > 2000")
+                page.wait_for_function("document.getElementById('runStatus').textContent.includes('手动普通拍摄 · 完成') && document.querySelector('#runFrames img')")
                 check("browser manual capture completes through simulator", api("GET", "/photos")["total"] == 13)
-                check("manual capture completion marks all progress steps", page.locator("#captureSteps .done").count() == 4)
                 api("PUT", "/schedule", {"enabled":True,"interval_s":30})
-                page.wait_for_function("document.getElementById('scheduledSuccess').textContent !== '最近成功：暂无'")
+                page.wait_for_function("document.getElementById('scheduledSuccess').textContent.length > 0")
                 with closing(sqlite3.connect(root / "data.db")) as conn, conn:
-                    conn.execute("INSERT INTO camera_captures VALUES ('busy-attempt', 'camera-001', 'scheduled', 'skipped', ?, ?, 'camera_busy')", (api("GET", "/status")["server_ts"] + 1,) * 2)
-                page.wait_for_function("document.getElementById('scheduledTaskStatus').textContent.includes('设备忙')")
+                    conn.execute("INSERT INTO camera_runs VALUES ('busy-attempt','scheduled','ordinary','skipped',?,?, 'camera_busy')", (api("GET", "/status")["server_ts"] + 1,) * 2)
+                page.wait_for_function("document.getElementById('scheduledTaskStatus').textContent.includes('相机忙')")
                 current = api("GET", "/status")
-                check("scheduled skip retains previous success and manual result", current["latest_scheduled_task"]["status"] == "skipped" and current["last_scheduled_success_at"] is not None and current["latest_manual_task"]["status"] == "completed" and page.locator("#taskStatus").inner_text() == "完成")
+                check("scheduled skip retains previous success and manual result", current["latest_scheduled_run"]["status"] == "skipped" and current["last_scheduled_success_at"] is not None and current["latest_manual_task"]["status"] == "completed")
                 initial_countdown = page.locator("#nextCapture").inner_text()
                 page.wait_for_function("initial => document.getElementById('nextCapture').textContent !== initial", arg=initial_countdown)
                 check("countdown ticks without waiting for a new capture", "距离下次尝试" in page.locator("#nextCapture").inner_text())
@@ -185,16 +190,24 @@ def main() -> None:
                 fixture_refresh()
                 check("stopped scheduler has a distinct error state", page.locator("#scheduleStatus").inner_text() == "调度异常" and page.locator("#nextCapture").inner_text() == "定时调度已停止")
                 fixture["busy"] = True
-                fixture["current_task"] = dict(fixture["latest_manual_task"])
-                for index, stage in enumerate(("pending", "capturing", "uploading")):
-                    fixture["current_task"]["status"] = stage
-                    fixture["latest_manual_task"] = fixture["current_task"]
-                    fixture_refresh()
-                    check("manual progress reflects " + stage, page.locator("#capture").is_disabled() and page.locator("#captureSteps li").nth(index).get_attribute("aria-current") == "step")
+                recent = api("GET", "/photos/latest")
+                fixture["current_run"] = {
+                    "run_id": "in-progress", "mode": "dpc", "source": "scheduled", "status": "running",
+                    "created_at": recent["captured_at"], "completed_count": 2, "steps": [
+                        {**recent, "step": 0, "capture_status": "completed"},
+                        {**recent, "step": 1, "capture_status": "completed"},
+                        {"step": 2, "capture_status": "uploading"},
+                    ],
+                }
+                fixture_refresh()
+                check("DPC result shows four fixed directions and progress", page.locator("#runFrames > *").count() == 4 and "2/4" in page.locator("#runStatus").inner_text() and "上传中" in page.locator("#runFrames").inner_text())
+                page.reload()
+                page.wait_for_function("document.getElementById('runStatus').textContent.includes('2/4')")
+                check("reload restores running DPC and keeps shutter disabled", page.locator("#capture").is_disabled() and page.locator("#runFrames img").count() == 2)
                 page.unroute("**/api/v1/camera/status")
                 page.wait_for_function("!state.refreshing")
                 page.evaluate("refresh()")
-                page.locator("#latestButton").click()
+                page.locator("#gallery .photo button").first.click()
                 page.wait_for_function("state.image !== null")
                 check("detail shows missing environment explicitly", page.locator("#environment").inner_text() == "无对应环境数据")
                 page.locator("#closeDetail").click()

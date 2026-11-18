@@ -93,11 +93,12 @@ void setup() {
 void loop() {
   const uint32_t now = millis();
 
+  systemState.expireCaptureLight(now);
   inputManager.update(now, systemState);
   if (systemState.settingsSaveRequested) {
     settingsStorage.saveNow(systemState);
   }
-  const bool commandApplied = telemetryClient.applyPendingCommand(systemState);
+  const bool commandProcessed = telemetryClient.applyPendingCommand(systemState);
 #if SENSOR_SIMULATION
   sensorSimulator.update(now, systemState);
 #else
@@ -112,6 +113,6 @@ void loop() {
 #endif
   ledController.update(systemState);
   fanController.update(systemState);
-  telemetryClient.update(now, systemState, commandApplied);
+  telemetryClient.update(now, systemState, commandProcessed);
   displayManager.update(systemState);
 }

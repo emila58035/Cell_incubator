@@ -32,6 +32,7 @@ struct TelemetrySample {
   uint8_t flags;
   uint8_t fanPower;
   bool valveOpen;
+  char captureLightRun[37];
 };
 
 enum TelemetryFlag : uint8_t {
@@ -63,7 +64,7 @@ class TelemetryClient {
   void begin();
 
   bool applyPendingCommand(SystemState &state);
-  void update(uint32_t now, const SystemState &state, bool commandApplied);
+  void update(uint32_t now, const SystemState &state, bool commandProcessed);
 
   // Safe to read from core 1 at any time; plain volatile reads.
   bool linkUp() const { return linkUp_; }
@@ -120,6 +121,9 @@ class TelemetryClient {
     CommandSetLightPattern,
     CommandSetFan,
     CommandSetValve,
+    CommandBeginCaptureLight,
+    CommandStepCaptureLight,
+    CommandEndCaptureLight,
   };
   struct PendingCommand {
     RemoteCommandType type = CommandNone;
@@ -129,10 +133,13 @@ class TelemetryClient {
     LightPattern lightPattern = LightPattern::Up;
     uint8_t fanPower = 0;
     char id[40] = {};
+    char captureRun[37] = {};
+    uint32_t leaseMs = 0;
   };
   PendingCommand pendingCommand_;
   bool commandPending_ = false;
   bool ackPending_ = false;
+  const char *commandRejection_ = nullptr;
   char lastCommandId_[40] = {};
   portMUX_TYPE commandMux_ = portMUX_INITIALIZER_UNLOCKED;
   uint32_t lastHeartbeatMs_ = 0;

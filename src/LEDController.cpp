@@ -92,9 +92,11 @@ void LEDController::begin(SystemState &state) {
 }
 
 void LEDController::update(const SystemState &state) {
-  if (enabled_ == state.lightEnabled && pattern_ == state.lightPattern) return;
-  enabled_ = state.lightEnabled;
-  pattern_ = state.lightPattern;
+  const bool enabled = state.effectiveLightEnabled();
+  const LightPattern pattern = state.effectiveLightPattern();
+  if (enabled_ == enabled && pattern_ == pattern) return;
+  enabled_ = enabled;
+  pattern_ = pattern;
   strip_.clear();
   if (enabled_) {
     if (pattern_ == LightPattern::Full) {

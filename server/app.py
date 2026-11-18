@@ -65,6 +65,8 @@ COMMAND_TYPES = {"set_temperature", "set_heater", "set_light", "set_light_patter
 WS_HEARTBEAT_TIMEOUT_S = 45
 ws_clients: dict[str, WebSocket] = {}
 ws_seen: dict[str, int] = {}
+ws_capture_light: dict[str, WebSocket] = {}
+ws_light_runs: dict[str, str | None] = {}
 
 
 # --------------------------------------------------------------------------
@@ -81,6 +83,7 @@ class ControlState(BaseModel):
     fan_pct: Optional[int] = Field(default=None, ge=0, le=100)
     valve_enabled: Optional[bool] = None
     valve: Optional[bool] = None
+    capture_light_run_id: Optional[str] = Field(default=None, pattern="^[0-9a-f-]{36}$")
 
 
 class TelemetryIn(ControlState):
@@ -448,6 +451,7 @@ async def _send_pending_commands(device_id: str, websocket: WebSocket) -> None:
         rows = conn.execute(
             "SELECT command_id, command, params_json, expires_ts FROM remote_commands "
             "WHERE device_id = ? AND status IN ('queued', 'sent') AND expires_ts > ? "
+            "AND command != 'capture_light' "
             "ORDER BY created_ts LIMIT 20", (device_id, now)
         ).fetchall()
         with conn:
@@ -483,6 +487,7 @@ async def device_stream(websocket: WebSocket) -> None:
         except Exception:
             pass
     ws_clients[device_id] = websocket
+    ws_light_runs.pop(device_id, None)
     ws_seen[device_id] = int(time.time())
     try:
         await websocket.send_json({"type": "connected", "device_id": device_id})
@@ -495,6 +500,8 @@ async def device_stream(websocket: WebSocket) -> None:
             kind = message.get("type")
             ws_seen[device_id] = int(time.time())
             if kind == "hello":
+                if message.get("capture_light") is True:
+                    ws_capture_light[device_id] = websocket
                 await websocket.send_json({"type": "hello_ack", "device_id": device_id})
                 await _send_pending_commands(device_id, websocket)
             elif kind == "heartbeat":
@@ -505,6 +512,8 @@ async def device_stream(websocket: WebSocket) -> None:
                 try:
                     payload = TelemetryIn.model_validate(payload_data)
                     _store_telemetry(payload, device_id)
+                    if "capture_light_run_id" in payload.model_fields_set:
+                        ws_light_runs[device_id] = payload.capture_light_run_id
                     await _send_pending_commands(device_id, websocket)
                 except Exception:
                     await websocket.send_json({"type": "error", "reason": "invalid_telemetry"})
@@ -516,8 +525,11 @@ async def device_stream(websocket: WebSocket) -> None:
                     if status == "applied" and message.get("control_state") is not None:
                         try:
                             snapshot = ControlState.model_validate(message["control_state"])
-                            if snapshot.model_fields_set == set(ControlState.model_fields):
-                                control_state = snapshot.model_dump_json()
+                            required = set(ControlState.model_fields) - {"capture_light_run_id"}
+                            if required <= snapshot.model_fields_set:
+                                control_state = snapshot.model_dump_json(exclude_unset=True)
+                                if "capture_light_run_id" in snapshot.model_fields_set:
+                                    ws_light_runs[device_id] = snapshot.capture_light_run_id
                         except ValidationError:
                             pass
                     conn = db()
@@ -538,6 +550,8 @@ async def device_stream(websocket: WebSocket) -> None:
         if ws_clients.get(device_id) is websocket:
             ws_clients.pop(device_id, None)
             ws_seen.pop(device_id, None)
+            ws_capture_light.pop(device_id, None)
+            ws_light_runs.pop(device_id, None)
 
 
 @app.post("/api/v1/devices/{device_id}/commands")
@@ -553,6 +567,8 @@ async def create_command(
     reason = _command_valid(payload.command, payload.params)
     if reason:
         raise HTTPException(400, reason)
+    if payload.command in {"set_light", "set_light_pattern"} and light_reserved(device_id):
+        raise HTTPException(409, "capture_light_busy")
     now = int(time.time())
     command_id = str(uuid.uuid4())
     expires_ts = now + payload.expires_in
@@ -686,6 +702,7 @@ def latest(device_id: str) -> dict[str, Any]:
     out["age_s"] = age
     out["online"] = age <= OFFLINE_AFTER_S
     out["ws_connected"] = device_id in ws_clients and now - ws_seen.get(device_id, 0) <= WS_HEARTBEAT_TIMEOUT_S
+    out["capture_light_locked"] = light_reserved(device_id)
     out["publish_interval_s"] = PUBLISH_INTERVAL_S
     out["offline_after_s"] = OFFLINE_AFTER_S
     out["label"] = (device["label"] if device else None) or _label(device_id)
@@ -905,22 +922,73 @@ def healthz() -> dict[str, Any]:
     return info
 
 
-async def apply_light_pattern(pattern: str) -> None:
-    device_id = next((key for key in token_map() if key != os.environ.get("INCUBATOR_CAMERA_ID", "camera-001")), None)
-    if device_id is None:
-        raise RuntimeError("incubator device is not configured")
-    command = await create_command(
-        device_id, CommandIn(command="set_light_pattern", params={"pattern": pattern}), "dashboard"
+@app.get("/api/v1/camera/lighting")
+def lighting_status() -> dict[str, Any]:
+    camera_id = os.environ.get("INCUBATOR_CAMERA_ID", "camera-001")
+    candidates = [key for key in token_map() if key != camera_id]
+    configured = os.environ.get("INCUBATOR_CAMERA_LIGHT_DEVICE_ID")
+    device_id = (configured if configured in candidates else None) if configured else (
+        candidates[0] if len(candidates) == 1 else None
     )
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        status = command_status(device_id, command["command_id"])
-        if status["status"] == "applied":
-            return
-        if status["status"] in {"rejected", "expired"}:
-            raise RuntimeError(status.get("ack_reason") or "pattern command rejected")
-        await asyncio.sleep(0.1)
-    raise RuntimeError("pattern command acknowledgement timed out")
+    websocket = ws_clients.get(device_id)
+    online = websocket is not None and time.time() - ws_seen.get(device_id, 0) <= WS_HEARTBEAT_TIMEOUT_S
+    run_id = ws_light_runs.get(device_id)
+    return {"device_id": device_id, "online": online,
+            "supported": online and ws_capture_light.get(device_id) is websocket,
+            "run_id": run_id, "locked": bool(run_id or camera_api.dpc_run_id)}
+
+
+def light_reserved(device_id: str) -> bool:
+    return bool(ws_light_runs.get(device_id) or (
+        camera_api.dpc_run_id is not None and lighting_status()["device_id"] == device_id
+    ))
+
+
+async def set_capture_light(action: str, run_id: str, pattern: str | None, lease_s: int) -> None:
+    lighting = lighting_status()
+    device_id = lighting["device_id"]
+    if device_id is None:
+        raise RuntimeError("lighting_not_configured")
+    if not lighting["online"]:
+        raise RuntimeError("lighting_offline")
+    if not lighting["supported"]:
+        raise RuntimeError("lighting_unsupported")
+    websocket = ws_clients[device_id]
+    command_id = str(uuid.uuid4())
+    params = {"action": action, "run_id": run_id, "pattern": pattern, "lease_s": lease_s}
+    now = int(time.time())
+    conn = db()
+    try:
+        with conn:
+            conn.execute("INSERT INTO remote_commands (command_id, device_id, command, params_json, status, "
+                         "created_ts, expires_ts, sent_ts, requested_by) VALUES (?, ?, 'capture_light', ?, 'sent', ?, ?, ?, 'camera')",
+                         (command_id, device_id, json.dumps(params), now, now + 6, now))
+        deadline = time.monotonic() + 5
+        try:
+            await asyncio.wait_for(websocket.send_json({"type": "command", "command_id": command_id,
+                "command": "capture_light", "params": params, "expires_at": now + 6}), timeout=5)
+        except (TimeoutError, RuntimeError, OSError, WebSocketDisconnect) as exc:
+            raise RuntimeError("lighting_offline") from exc
+        while time.monotonic() < deadline:
+            if ws_clients.get(device_id) is not websocket:
+                raise RuntimeError("lighting_offline")
+            result = command_status(device_id, command_id)
+            if result["status"] == "applied":
+                state = result["control_state"] or {}
+                if action == "end" and "capture_light_run_id" in state and state["capture_light_run_id"] is None:
+                    return
+                if action != "end" and state.get("capture_light_run_id") == run_id and state.get("light") and state.get("light_pattern") == pattern:
+                    return
+                raise RuntimeError("lighting_state_mismatch")
+            if result["status"] == "rejected":
+                raise RuntimeError(result["ack_reason"] or "lighting_rejected")
+            await asyncio.sleep(0.05)
+        raise RuntimeError("lighting_ack_timeout")
+    finally:
+        with conn:
+            conn.execute("UPDATE remote_commands SET status='expired' WHERE command_id=? AND status='sent'",
+                         (command_id,))
+        conn.close()
 
 
 camera_api = CameraAPI(
@@ -928,7 +996,8 @@ camera_api = CameraAPI(
     authenticate=authenticate,
     websocket_authenticate=_token_from_websocket,
     photos_dir=Path(os.environ.get("INCUBATOR_CAMERA_PHOTOS") or (DB_PATH.parent / "photos")),
-    set_pattern=apply_light_pattern,
+    capture_light=set_capture_light,
+    lighting_status=lighting_status,
 )
 app.include_router(camera_api.router)
 

@@ -63,6 +63,7 @@ void InputManager::update(uint32_t now, SystemState &state) {
         Serial.printf("[INPUT] Set temperature=%.1f C\n", state.setpoint);
         break;
       case SettingsItem::Light: {
+        if (state.captureLightActive()) break;
         constexpr int patternCount = static_cast<int>(LightPattern::Full) + 1;
         const int current = static_cast<int>(state.lightPattern);
         state.lightPattern = static_cast<LightPattern>(
@@ -117,6 +118,7 @@ void InputManager::update(uint32_t now, SystemState &state) {
                         state.heatingEnabled ? "ON" : "OFF");
           break;
         case SettingsItem::Light:
+          if (state.captureLightActive()) break;
           state.lightEnabled = !state.lightEnabled;
           state.lightBrightness = state.lightEnabled ? 100 : 0;
           Serial.printf("[INPUT] Light=%s, pattern=%s\n",

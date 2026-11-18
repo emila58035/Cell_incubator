@@ -129,6 +129,16 @@ try:
         assert page.locator("#fanValue").inner_text() == "60"
         assert page.locator("#fanPowerInput").input_value() == "60"
         assert page.locator(".camera-preview a[href='/camera.html']").count() == 2
+        lighting = {"device_id": "browser-device", "locked": True}
+        page.route("**/api/v1/camera/lighting", lambda route: route.fulfill(json=lighting))
+        page.wait_for_function("document.getElementById('lightToggle').disabled")
+        assert page.locator("#lightPatternSelect").is_disabled()
+        assert page.locator("#lightState").inner_text() == "DPC 拍摄占用"
+        assert page.locator("#heaterToggle").is_enabled()
+        lighting["locked"] = False
+        page.wait_for_function("!document.getElementById('lightToggle').disabled")
+        assert page.locator("#lightPatternSelect").is_enabled()
+        page.unroute("**/api/v1/camera/lighting")
         page.locator("[data-hours='168']").click()
         page.wait_for_function("state.hours === 168 && state.history && !state.loading")
         count = page.evaluate("state.history.points.length")

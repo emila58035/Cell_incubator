@@ -101,9 +101,14 @@ function pill(id, active, on, off) {
   $(id).textContent = active == null ? "未知" : active ? on : off;
   $(id).className = "pill " + (active ? "good" : "muted");
 }
+function renderLightState(L) {
+  pill("lightState",L.light,"已开启","已关闭");
+  if (L.capture_light_locked) pill("lightState",true,"DPC 拍摄占用","");
+}
 function updateControls() {
   for (const group of ["heater","light","fan","valve"]) {
-    const blocked = !state.latest?.ws_connected || state.busy.has(group);
+    const blocked = !state.latest?.ws_connected || state.busy.has(group) ||
+      (group === "light" && state.latest.capture_light_locked);
     for (const element of document.querySelectorAll(`.actuator[data-group="${group}"] :is(button, input, select)`)) element.disabled = blocked;
   }
 }
@@ -124,7 +129,7 @@ function renderLatest(L) {
   connection.textContent = L.ws_connected ? "远控已连接" : L.online ? "仅数据上报" : "设备离线";
   connection.className = "connection " + (L.ws_connected ? "good" : L.online ? "warn" : "muted");
   $("controlHint").textContent = L.ws_connected ? "点击操作，设备回执确认执行" : "远控未连接，控制暂不可用";
-  pill("heaterState",L.heater_on,"已启用","已停用"); pill("lightState",L.light,"已开启","已关闭"); pill("fanState",L.fan,"运行中","已停止"); pill("valveState",L.valve_enabled,"自动控制允许","自动控制停用");
+  pill("heaterState",L.heater_on,"已启用","已停用"); renderLightState(L); pill("fanState",L.fan,"运行中","已停止"); pill("valveState",L.valve_enabled,"自动控制允许","自动控制停用");
   $("heaterPower").textContent = fmt(L.heater_pct,0); $("lightValue").textContent = L.light_pattern || "--"; $("valveActual").textContent = "实际阀门：" + (L.valve == null ? "未知" : L.valve ? "打开" : "关闭");
   $("fanValue").textContent = fmt(L.fan_pct,0);
   for (const [id, active, on, off] of [["heaterToggle",L.heater_on,"关闭加热","开启加热"],["lightToggle",L.light,"关闭照明","开启照明"],["fanToggle",L.fan,"关闭风扇","开启风扇"],["valveToggle",L.valve_enabled,"停用自动控制","开启自动控制"]]) {
@@ -186,6 +191,7 @@ async function sendCommand(group, command, params, dirtyField) {
   state.busy.add(group); updateControls(); const status = $(group + "Status"); status.textContent = "发送中…";
   try {
     const response = await fetch(`/api/v1/devices/${encodeURIComponent(device)}/commands`, { method:"POST", headers:{ "Content-Type":"application/json", "X-Requested-With":"dashboard" }, body:JSON.stringify({ command,params }) });
+    if (response.status === 409 && group === "light") throw new Error("DPC 拍摄期间照明已锁定");
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const accepted = await response.json(); status.textContent = "等待设备执行…";
     const deadline = Date.now() + 65000;
@@ -373,6 +379,21 @@ async function refreshCameraPhoto() {
   } catch (_) { $("cameraPhoto").hidden = true; $("cameraEmpty").hidden = false; $("cameraEmpty").textContent = "照片加载失败，下次刷新重试"; }
 }
 refreshCameraPhoto(); setInterval(refreshCameraPhoto,10000);
+let readingLightLock = false;
+async function refreshLightLock() {
+  if (readingLightLock || !state.latest?.ws_connected) return;
+  readingLightLock = true;
+  const device = state.device;
+  try {
+    const lighting = await api("/api/v1/camera/lighting");
+    if (device !== state.device || !state.latest || lighting.device_id !== device) return;
+    state.latest.capture_light_locked = lighting.locked;
+    renderLightState(state.latest);
+    updateControls();
+  } catch (_) {
+  } finally { readingLightLock = false; }
+}
+setInterval(refreshLightLock,1000);
 refresh(); setInterval(refresh,10000);
 </script>
 </body>

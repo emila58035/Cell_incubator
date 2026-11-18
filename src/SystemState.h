@@ -32,6 +32,9 @@ struct SystemState {
   bool lightEnabled;
   uint8_t lightBrightness;  // Legacy telemetry: on=100, off=0.
   LightPattern lightPattern;
+  char captureLightRun[37] = {};
+  uint32_t captureLightUntil = 0;
+  LightPattern captureLightPattern = LightPattern::Up;
   bool fanEnabled;
   uint8_t fanPower;
   bool valveEnabled;
@@ -51,4 +54,15 @@ struct SystemState {
                   bool newHumidityValid);
   void setCo2(uint32_t newCo2, bool available, bool valid);
   void markDisplayDirty();
+  bool captureLightActive() const { return captureLightRun[0] != '\0'; }
+  bool effectiveLightEnabled() const { return captureLightActive() || lightEnabled; }
+  LightPattern effectiveLightPattern() const {
+    return captureLightActive() ? captureLightPattern : lightPattern;
+  }
+  void expireCaptureLight(uint32_t now) {
+    if (captureLightActive() && (int32_t)(now - captureLightUntil) >= 0) {
+      captureLightRun[0] = '\0';
+      markDisplayDirty();
+    }
+  }
 };

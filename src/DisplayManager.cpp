@@ -37,7 +37,9 @@ void formatCo2(char *buffer, size_t size, const SystemState &state) {
 }
 
 void formatLight(char *buffer, size_t size, const SystemState &state) {
-  if (state.lightEnabled) {
+  if (state.captureLightActive()) {
+    snprintf(buffer, size, "DPC %s", lightPatternName(state.effectiveLightPattern()));
+  } else if (state.lightEnabled) {
     snprintf(buffer, size, "%s", lightPatternName(state.lightPattern));
   } else {
     snprintf(buffer, size, "OFF");
@@ -151,7 +153,8 @@ void renderLayout(Display &display, const SystemState &state, int originX,
                valueText, TFT_WHITE, state.heatingEnabled);
   formatLight(valueText, sizeof(valueText), state);
   drawControl(SettingsItem::Light, 108, ControlRow1Y, "LIGHT", valueText,
-              state.lightEnabled ? TFT_YELLOW : TFT_WHITE, state.lightEnabled);
+              state.effectiveLightEnabled() ? TFT_YELLOW : TFT_WHITE,
+              state.effectiveLightEnabled());
   snprintf(valueText, sizeof(valueText), "%u%%",
            state.fanEnabled ? state.fanPower : 0);
   drawControl(SettingsItem::Fan, 208, ControlRow1Y, "FAN", valueText,

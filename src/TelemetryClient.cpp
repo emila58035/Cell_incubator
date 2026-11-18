@@ -21,20 +21,27 @@ void jsonFloat(char *out, size_t size, float value, int decimals) {
   snprintf(out, size, "%.*f", decimals, (double)value);
 }
 
-void formatControlState(const TelemetrySample &sample, char (&out)[224]) {
+constexpr size_t ControlStateJsonBytes = 288;
+
+void formatControlState(const TelemetrySample &sample, char (&out)[ControlStateJsonBytes]) {
   char setpointText[16];
+  char captureRun[40] = "null";
+  if (sample.captureLightRun[0]) {
+    snprintf(captureRun, sizeof(captureRun), "\"%s\"", sample.captureLightRun);
+  }
   jsonFloat(setpointText, sizeof(setpointText), sample.setpoint, 2);
   snprintf(out, sizeof(out),
            "\"target_temperature\":%s,\"heater_on\":%s,\"heater_pwm\":%lu,"
            "\"light\":%s,\"light_pct\":%u,\"light_pattern\":\"%s\","
-           "\"fan\":%s,\"fan_pct\":%u,\"valve_enabled\":%s,\"valve\":%s",
+           "\"fan\":%s,\"fan_pct\":%u,\"valve_enabled\":%s,\"valve\":%s,"
+           "\"capture_light_run_id\":%s",
            setpointText, jsonBool(sample.flags & TelemetryHeatingEnabled),
            (unsigned long)sample.heaterDuty,
            jsonBool(sample.flags & TelemetryLightEnabled),
            (unsigned)sample.lightBrightness,
            lightPatternName(static_cast<LightPattern>(sample.lightPattern)),
            jsonBool(sample.flags & TelemetryFanEnabled), (unsigned)sample.fanPower,
-           jsonBool(sample.flags & TelemetryValveEnabled), jsonBool(sample.valveOpen));
+           jsonBool(sample.flags & TelemetryValveEnabled), jsonBool(sample.valveOpen), captureRun);
 }
 
 bool jsonString(const char *json, const char *key, char *out, size_t size) {
@@ -70,6 +77,19 @@ bool jsonNumber(const char *json, const char *key, float &value) {
   char *end = nullptr;
   value = strtof(start, &end);
   return end != start;
+}
+
+bool readLightPattern(const char *json, LightPattern &pattern) {
+  char name[12];
+  if (!jsonString(json, "pattern", name, sizeof(name))) return false;
+  for (uint8_t index = 0; index <= static_cast<uint8_t>(LightPattern::Full); ++index) {
+    const auto candidate = static_cast<LightPattern>(index);
+    if (strcmp(name, lightPatternName(candidate)) == 0) {
+      pattern = candidate;
+      return true;
+    }
+  }
+  return false;
 }
 }  // namespace
 
@@ -165,9 +185,9 @@ void TelemetryClient::taskLoop() {
 }
 
 void TelemetryClient::update(uint32_t now, const SystemState &state,
-                            bool commandApplied) {
+                            bool commandProcessed) {
   publish(now, state);
-  if (!commandApplied) return;
+  if (!commandProcessed) return;
   portENTER_CRITICAL(&commandMux_);
   ackPending_ = true;
   portEXIT_CRITICAL(&commandMux_);
@@ -181,8 +201,9 @@ void TelemetryClient::publish(uint32_t now, const SystemState &state) {
   sample_.co2 = state.co2;
   sample_.heaterDuty = state.heaterDuty;
   sample_.uptimeS = now / 1000u;
-  sample_.lightBrightness = state.lightBrightness;
-  sample_.lightPattern = static_cast<uint8_t>(state.lightPattern);
+  sample_.lightBrightness = state.effectiveLightEnabled() ? 100 : 0;
+  sample_.lightPattern = static_cast<uint8_t>(state.effectiveLightPattern());
+  memcpy(sample_.captureLightRun, state.captureLightRun, sizeof(sample_.captureLightRun));
   sample_.fanPower = state.fanEnabled ? state.fanPower : 0;
   sample_.valveOpen = state.valveOpen;
 
@@ -202,7 +223,7 @@ void TelemetryClient::publish(uint32_t now, const SystemState &state) {
   if (state.heatingEnabled) {
     flags |= TelemetryHeatingEnabled;
   }
-  if (state.lightEnabled) {
+  if (state.effectiveLightEnabled()) {
     flags |= TelemetryLightEnabled;
   }
   if (state.fanEnabled) {
@@ -305,7 +326,7 @@ bool TelemetryClient::buildBody(const TelemetrySample &sample,
                                 char *out, size_t size, int &length) {
   char temperatureText[16];
   char humidityText[16];
-  char controls[224];
+  char controls[ControlStateJsonBytes];
   jsonFloat(temperatureText, sizeof(temperatureText), sample.temperature, 2);
   jsonFloat(humidityText, sizeof(humidityText), sample.humidity, 2);
   formatControlState(sample, controls);
@@ -396,10 +417,10 @@ void TelemetryClient::handleWebsocketEvent(
   if (eventId == WEBSOCKET_EVENT_CONNECTED) {
     linkUp_ = true;
     cloudOk_ = true;
-    char hello[160];
+    char hello[192];
     snprintf(hello, sizeof(hello),
              "{\"type\":\"hello\",\"device_id\":\"%s\",\"firmware_version\":\"%s\","
-             "\"uptime_s\":%lu}", NetworkConfig::DeviceId,
+             "\"uptime_s\":%lu,\"capture_light\":true}", NetworkConfig::DeviceId,
              NetworkConfig::FirmwareVersion, (unsigned long)(millis() / 1000u));
     esp_websocket_client_send_text(websocket_, hello, strlen(hello),
                                    pdMS_TO_TICKS(1000));
@@ -440,15 +461,25 @@ void TelemetryClient::handleWebsocketEvent(
       command.brightness = (uint8_t)brightness;
     }
   } else if (strcmp(commandName, "set_light_pattern") == 0) {
-    char pattern[12];
-    if (!jsonString(json, "pattern", pattern, sizeof(pattern))) return;
-    if (strcmp(pattern, "UP") == 0) command.lightPattern = LightPattern::Up;
-    else if (strcmp(pattern, "DOWN") == 0) command.lightPattern = LightPattern::Down;
-    else if (strcmp(pattern, "LEFT") == 0) command.lightPattern = LightPattern::Left;
-    else if (strcmp(pattern, "RIGHT") == 0) command.lightPattern = LightPattern::Right;
-    else if (strcmp(pattern, "FULL") == 0) command.lightPattern = LightPattern::Full;
-    else return;
+    if (!readLightPattern(json, command.lightPattern)) return;
     command.type = CommandSetLightPattern;
+  } else if (strcmp(commandName, "capture_light") == 0) {
+    char action[8];
+    if (!jsonString(json, "action", action, sizeof(action)) ||
+        !jsonString(json, "run_id", command.captureRun, sizeof(command.captureRun)) ||
+        strlen(command.captureRun) != 36 ||
+        strspn(command.captureRun, "0123456789abcdef-") != 36) return;
+    if (strcmp(action, "end") == 0) {
+      command.type = CommandEndCaptureLight;
+    } else {
+      if (strcmp(action, "begin") == 0) command.type = CommandBeginCaptureLight;
+      else if (strcmp(action, "step") == 0) command.type = CommandStepCaptureLight;
+      else return;
+      float lease;
+      if (!jsonNumber(json, "lease_s", lease) || !(lease >= 1 && lease <= 3600) ||
+          !readLightPattern(json, command.lightPattern)) return;
+      command.leaseMs = static_cast<uint32_t>(lease * 1000);
+    }
   } else if (strcmp(commandName, "set_fan") == 0) {
     command.type = CommandSetFan;
     if (!jsonBoolValue(json, "enabled", command.enabled)) return;
@@ -493,6 +524,13 @@ bool TelemetryClient::applyPendingCommand(SystemState &state) {
   commandPending_ = false;
   memcpy(lastCommandId_, command.id, sizeof(lastCommandId_));
   portEXIT_CRITICAL(&commandMux_);
+  commandRejection_ = nullptr;
+  const bool owned = strcmp(state.captureLightRun, command.captureRun) == 0;
+  const bool leased = state.captureLightActive();
+  if (leased && (command.type == CommandSetLight || command.type == CommandSetLightPattern)) {
+    commandRejection_ = "capture_light_busy";
+    return true;
+  }
   switch (command.type) {
     case CommandSetTemperature:
       state.setpoint = constrain((double)command.temperature,
@@ -515,6 +553,24 @@ bool TelemetryClient::applyPendingCommand(SystemState &state) {
     case CommandSetValve:
       state.valveEnabled = command.enabled;
       break;
+    case CommandBeginCaptureLight:
+    case CommandStepCaptureLight:
+      if (leased && !owned) commandRejection_ = "capture_light_busy";
+      else if (command.type == CommandStepCaptureLight && !leased) commandRejection_ = "capture_light_expired";
+      else {
+        memcpy(state.captureLightRun, command.captureRun, sizeof(state.captureLightRun));
+        state.captureLightUntil = millis() + command.leaseMs;
+        state.captureLightPattern = command.lightPattern;
+        state.markDisplayDirty();
+      }
+      return true;
+    case CommandEndCaptureLight:
+      if (leased && !owned) commandRejection_ = "capture_light_busy";
+      else {
+        state.captureLightRun[0] = '\0';
+        state.markDisplayDirty();
+      }
+      return true;
     case CommandNone:
       return false;
   }
@@ -533,13 +589,15 @@ void TelemetryClient::sendPendingAck() {
     return;
   }
   memcpy(id, lastCommandId_, sizeof(id));
+  const char *reason = commandRejection_;
   portEXIT_CRITICAL(&commandMux_);
-  char controls[224];
+  char controls[ControlStateJsonBytes];
   formatControlState(takeSnapshot(), controls);
-  char message[352];
-  const int length = snprintf(message, sizeof(message),
-                              "{\"type\":\"command_ack\",\"command_id\":\"%s\","
-                              "\"status\":\"applied\",\"control_state\":{%s}}", id, controls);
+  char message[448];
+  const int length = reason ? snprintf(message, sizeof(message),
+      "{\"type\":\"command_ack\",\"command_id\":\"%s\",\"status\":\"rejected\",\"reason\":\"%s\"}", id, reason)
+      : snprintf(message, sizeof(message),
+      "{\"type\":\"command_ack\",\"command_id\":\"%s\",\"status\":\"applied\",\"control_state\":{%s}}", id, controls);
   if (esp_websocket_client_send_text(websocket_, message, length,
                                      pdMS_TO_TICKS(1000)) == length) {
     portENTER_CRITICAL(&commandMux_);

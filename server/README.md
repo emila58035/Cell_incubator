@@ -287,7 +287,8 @@ Serial.printf("[CO2] Reading OK: %lu ppm ...", scaledPpm);   // 打印成 ppm，
 | `INCUBATOR_CAMERA_PHOTOS` | 数据库所在目录下的 `photos/` | 原图目录，服务账号需有写权限 |
 | `INCUBATOR_CAMERA_OFFLINE_S` | `45` | 心跳离线判断秒数，开发暂定值 |
 | `INCUBATOR_CAMERA_MAX_BYTES` | `16777216`（16 MiB） | 单张上传上限，开发暂定值 |
-| `INCUBATOR_CAMERA_TASK_TIMEOUT_S` | `120` | 单次拍照任务超时秒数，开发暂定值 |
+| `INCUBATOR_CAMERA_TASK_TIMEOUT_S` | `120` | 单张拍照和上传的超时秒数 |
+| `INCUBATOR_CAMERA_LIGHT_DEVICE_ID` | 唯一的非相机设备 | DPC 灯板对应的 ESP32，有多台培养箱时须明确指定 |
 
 相机 Token 放入现有设备配置，不写入数据库。不要覆盖原有 ESP32 的 Token。图片暂支持 JPEG 和 PNG，硬件格式尚未确定；只检查文件头匹配声明类型，不修改图片内容、不单独记录尺寸或文件大小。
 
@@ -301,17 +302,21 @@ Serial.printf("[CO2] Reading OK: %lu ppm ...", scaledPpm);   // 打印成 ppm，
 - 相机发送 `{"type":"capture_status","task_id":"...","status":"capturing"}`，再发送 `uploading`，服务器各返回 `capture_status_ack`；失败时发送 `failed` 和 `reason`。
 - 相机单次 `POST /api/v1/camera/captures/{task_id}/image?captured_at=<Unix秒，可带小数>`，Bearer 鉴权，正文为原始图片字节，`Content-Type` 为 `image/jpeg` 或 `image/png`。无需 multipart 依赖。
 - 保存成功为 `201`，返回照片编号、拍摄时间、文件名和 `file_url`。服务器保存后才将任务置为 `completed`；相机不能自行报告完成。
-- `GET /api/v1/camera/status` 返回在线、就绪、忙状态与当前任务编号；`GET /api/v1/camera/captures/{task_id}` 返回任务状态。
-- `GET /api/v1/camera/schedule` 返回定时开关、间隔和下次触发时间；`PUT` 接收 `{"enabled":true,"interval_s":600}`，启用时立即尝试一次，忙或离线记为 `skipped`。
+- `POST /api/v1/camera/runs` 接收 `{"mode":"ordinary"}` 或 `{"mode":"dpc"}`，需带 `X-Requested-With: dashboard`。返回任务 ID，`GET /api/v1/camera/runs/{run_id}` 查询该任务的状态、进度和原图。
+- `GET /api/v1/camera/status` 返回相机与照明状态、当前任务及最近任务；`GET /api/v1/camera/captures/{task_id}` 返回单张状态。
+- `GET /api/v1/camera/schedule` 返回定时开关、间隔、模式和下次触发时间；`PUT` 接收 `{"enabled":true,"interval_s":600,"mode":"dpc"}`。启用时立即尝试一次，忙或相机离线记为 `skipped`。旧配置默认 `ordinary`。
+- `GET /api/v1/camera/gallery?page=1&page_size=12` 按拍照任务分页。旧 `/photos` 接口仍按单张分页。
 - `GET /api/v1/camera/photos/{photo_id}` 获取照片信息；`GET /api/v1/camera/photos/{photo_id}/file` 显示原图，加 `?download=true` 下载原图。
 - `GET /api/v1/camera/photos?page=1&page_size=12` 按拍摄时间、照片编号倒序分页，返回 `items/total/page/page_size`，每页最多 100 张；`GET /api/v1/camera/photos/latest` 返回最新照片信息，无照片返回 JSON `null`。
 - 照片详情中的 `environment` 返回单培养箱拍摄前后 30 秒内最近一条遥测（等距取较早记录），包含实际采样时间、温湿度和 CO₂ 及其有效状态；没有匹配时为 `null`。沿用首页设备顺序，排除独立相机设备，不保存环境数据副本。
-- `POST /api/v1/camera/photos/delete` 接收 `{"photo_ids":["..."]}`（1–100 项），去重后逐项删除文件、照片和对应任务，返回 `deleted` 编号列表及 `failed` 中的编号和原因；原始遥测不删除。
+- `POST /api/v1/camera/photos/delete` 接收 `{"photo_ids":["..."]}`（1–100 项），去重后逐项删除原图，保留关联任务的拍摄结果，返回 `deleted` 编号列表及 `failed` 中的编号和原因。
 - 相机状态新增 `latest_task`，用于显示最近任务的完成、失败或跳过原因；当前任务仍可按编号查询。
 
 ### 网页使用
 
-首页底部显示最新照片和相机入口。`/camera.html` 支持手动拍照、定时开关与秒数间隔、最新照片、每页 12 张图库、照片详情、附近环境数据和下载原图。勾选照片或全选当前页后，确认一次批量删除；下载不会删除照片。
+首页底部显示最新照片和相机入口。`/camera.html` 的「立即拍摄」和「定时计划」各自选择拍照模式，结果区显示当前任务及方向进度。历史相册每页 12 个任务，DPC 的原图归在同一组，可单独预览、下载或删除。
+
+普通模式直接使用现场照明。DPC 在收到每个方向的输出确认后才触发相机，拍摄期间占用照明，结束后恢复原开关和图案。升级时先更新服务端，再烧录支持临时照明的固件，并更新相机客户端以便每张照片清理完成后及时报告空闲。灯板离线或固件版本过旧时，普通模式仍可拍摄，DPC 会报告原因。
 
 详情可放大、旋转 90°、水平翻转、按左右或上下两侧对称裁剪。调整仅在浏览器查看中生效，关闭后不保存，下载始终为原文件。图库直接使用原图缩小显示，不生成独立缩略图。页面支持浅色和深色主题，以及手机布局。
 
@@ -324,6 +329,7 @@ Serial.printf("[CO2] Reading OK: %lu ppm ...", scaledPpm);   // 打印成 ppm，
 ```powershell
 python server/tests/test_camera_capture.py
 python server/tests/test_camera_schedule.py
+python server/tests/test_dpc_sequence.py
 python server/tests/test_api_smoke.py
 python server/tests/test_websocket_control.py
 python server/tests/test_camera_gallery.py

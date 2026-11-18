@@ -13,26 +13,65 @@ main { max-width:1200px; margin:auto; padding:28px; } h1,h2,p { margin:0; } h1 {
 header,.row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; } header { margin-bottom:24px; } section { background:var(--panel); border:1px solid var(--line); border-radius:15px; padding:22px; margin-bottom:18px; } .controls { display:grid; grid-template-columns:1fr 1.3fr; gap:24px; } .stack { display:grid; gap:12px; align-content:start; } .tools { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 button,input { font:inherit; } button,.button { min-height:44px; padding:10px 15px; border:1px solid var(--line); border-radius:9px; background:var(--panel); color:var(--fg); cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; justify-content:center; }
 button:hover:enabled,.button:hover { border-color:var(--accent); } button:disabled { opacity:.45; cursor:not-allowed; } .primary { background:var(--accent); color:var(--bg); font-weight:600; } input[type="number"] { width:110px; min-height:44px; padding:8px; background:var(--soft); color:var(--fg); border:1px solid var(--line); border-radius:8px; } input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); vertical-align:middle; } button:focus-visible,a:focus-visible,input:focus-visible { outline:3px solid var(--accent); outline-offset:3px; } [hidden] { display:none!important; }
-#latestButton { width:100%; padding:0; border:0; margin-top:16px; overflow:hidden; background:var(--soft); } #latestImage { display:block; width:100%; max-height:400px; object-fit:contain; } .empty { padding:40px 12px; text-align:center; color:var(--muted); } #message { min-height:24px; margin:0 0 12px; overflow-wrap:anywhere; }
-.gallery { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin:18px 0; } .photo { min-width:0; border:1px solid var(--line); border-radius:10px; overflow:hidden; } .photo .open { display:block; padding:0; width:100%; border:0; border-radius:0; background:var(--soft); } .photo img { display:block; width:100%; height:170px; object-fit:contain; } .photo label { display:flex; align-items:center; gap:8px; padding:12px; font-size:12px; } .pager { justify-content:center; }
+.empty { padding:32px 12px; text-align:center; color:var(--muted); } #message { margin:0 0 12px; overflow-wrap:anywhere; }
+.frame-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
+#runStatus { margin:10px 0 14px; overflow-wrap:anywhere; }
+.single-frame { grid-template-columns:minmax(0,1fr); width:min(100%,620px); }
+.gallery { display:grid; gap:12px; margin:18px 0; }
+.gallery-group { border-top:1px solid var(--line); padding-top:12px; }
+.gallery-group h3 { margin:0 0 8px; font-size:14px; }
+.photo,.frame-placeholder { min-width:0; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+.photo .open { display:block; padding:0; width:100%; border:0; border-radius:0; background:var(--soft); }
+.photo img { display:block; width:100%; height:160px; object-fit:contain; }
+.single-frame img { height:auto; max-height:400px; }
+.photo .caption { display:flex; align-items:center; gap:8px; padding:9px; font-size:12px; }
+.frame-placeholder { display:grid; place-content:center; gap:4px; min-height:120px; text-align:center; background:var(--soft); color:var(--muted); padding:8px; overflow-wrap:anywhere; }
+.pager { justify-content:center; }
 dialog { width:min(1000px,96vw); max-height:94vh; border:1px solid var(--line); border-radius:15px; padding:22px; color:var(--fg); background:var(--panel); } dialog::backdrop { background:#0009; } .viewer { height:420px; max-height:50vh; overflow:auto; background:var(--soft); margin:16px 0; display:grid; place-items:center; } #photoCanvas { display:block; max-width:100%; max-height:100%; } .view-settings { display:flex; flex-wrap:wrap; gap:12px; margin-top:12px; } .view-settings label { display:grid; gap:4px; } .view-settings input { width:150px; accent-color:var(--accent); } #environment { padding:14px 0; } footer { font-size:12px; color:var(--muted); }
 .warn { color:var(--warn); } .device-bar { margin-bottom:16px; padding:12px 16px; border:1px solid var(--line); border-radius:10px; background:var(--soft); } .badge { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border:1px solid currentColor; border-radius:99px; font-size:12px; font-weight:600; } .badge::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
-.controls { grid-template-columns:1fr 1fr; gap:18px; margin-bottom:18px; } .control-card { min-width:0; margin:0; padding:24px; } .control-card h2 { font-size:20px; } .eyebrow { color:var(--muted); font-size:12px; letter-spacing:.08em; } .control-card .stack { gap:16px; } #capture { width:100%; min-height:54px; font-size:17px; } .result { border-top:1px solid var(--line); padding-top:14px; overflow-wrap:anywhere; } .result p + p { margin-top:5px; } .steps { list-style:none; display:flex; flex-wrap:wrap; gap:8px 14px; padding:0; margin:8px 0; color:var(--muted); font-size:13px; } .steps li::before { content:"○ "; } .steps li.done { color:var(--good); } .steps li.done::before { content:"✓ "; } .steps li.current { color:var(--accent); font-weight:600; } .steps li.current::before { content:"● "; }
+.controls { grid-template-columns:1fr 1fr; gap:18px; margin-bottom:18px; align-items:start; } .control-card { min-width:0; margin:0; padding:20px; } .control-card h2 { font-size:20px; } #capture { width:100%; min-height:50px; font-size:16px; } .result { border-top:1px solid var(--line); padding-top:12px; overflow-wrap:anywhere; } .result p + p { margin-top:5px; }
 .countdown-panel { padding:16px; border:1px solid var(--line); border-radius:10px; background:var(--soft); } #nextCapture { font-size:28px; line-height:1.4; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; } #nextCaptureTime { font-size:12px; margin-top:6px; } .schedule-fields { display:grid; grid-template-columns:1fr auto; gap:12px; align-items:end; } .schedule-fields label { display:grid; gap:6px; min-width:0; } select { min-width:0; width:100%; min-height:44px; padding:8px; border:1px solid var(--line); border-radius:8px; color:var(--fg); background:var(--soft); font:inherit; } .switch-label { display:flex; align-items:center; gap:10px; cursor:pointer; } .switch-label input { appearance:none; flex-shrink:0; width:40px; height:24px; margin:0; border-radius:20px; background:var(--muted); position:relative; cursor:pointer; } .switch-label input::after { content:""; position:absolute; width:18px; height:18px; left:3px; top:3px; border-radius:50%; background:var(--panel); transition:transform .15s; } .switch-label input:checked { background:var(--accent); } .switch-label input:checked::after { transform:translateX(16px); } #scheduleDirty { min-height:20px; font-size:12px; }
-@media(max-width:680px) { main { padding:18px 12px; } .controls { grid-template-columns:1fr; } section { padding:16px; } .gallery { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .photo img { height:130px; } .photo label { padding:8px; } dialog { padding:14px; } }
+@media(max-width:680px) { main { padding:18px 12px; } .controls { grid-template-columns:1fr; } section,.control-card { padding:16px; } .frame-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .single-frame { grid-template-columns:minmax(0,1fr); } .photo img { height:130px; } .single-frame img { height:auto; } dialog { padding:14px; } }
 </style>
 </head>
 <body>
 <main>
-<header><div><p class="muted">INCUBATOR · CAMERA</p><h1>培养箱相机</h1></div><div class="tools"><a href="/">返回培养箱监测</a><button id="themeToggle" type="button">深色模式</button></div></header>
-<p id="message" role="status"></p>
-<div class="device-bar row" aria-label="相机设备状态"><div class="tools"><strong>相机设备</strong><span id="online" class="badge muted">连接中</span></div><span id="deviceStatus" class="muted" role="status">等待设备状态</span></div>
-<div class="controls" aria-label="拍照控制">
-<section class="control-card" aria-labelledby="manualTitle"><div class="stack"><div><p class="eyebrow">CAPTURE</p><h2 id="manualTitle">拍照</h2></div><label for="captureMode">拍照形式</label><select id="captureMode"><option value="ordinary">普通照明（全亮）</option><option value="dpc">DPC 四方向</option></select><p class="muted">普通模式拍摄一张；DPC 模式依次拍摄 UP、DOWN、LEFT、RIGHT。</p><button id="capture" class="primary" type="button" disabled>拍摄一张</button><ol id="captureSteps" class="steps" aria-label="手动拍照进度"><li>请求已发送</li><li>正在拍摄</li><li>正在上传</li><li>拍照完成</li></ol><div class="result"><p class="muted">最近一次拍照</p><p id="taskStatus" role="status">暂无拍照记录</p><p id="manualTime" class="muted"></p></div></div></section>
-<section class="control-card" aria-labelledby="scheduleTitle"><form id="scheduleForm" class="stack"><div class="row"><div><p class="eyebrow">INTERVAL CAPTURE</p><h2 id="scheduleTitle">定时拍照</h2></div><span id="scheduleStatus" class="badge muted" role="status">读取中</span></div><div class="countdown-panel"><p id="scheduleCadence" class="muted">自动拍摄计划</p><p id="nextCapture">尚未启用</p><p id="nextCaptureTime" class="muted"></p></div><label class="switch-label"><input id="enabled" type="checkbox" role="switch">启用定时拍照</label><div class="schedule-fields"><label>拍照间隔<select id="intervalPreset"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="300">5 分钟</option><option value="600" selected>10 分钟</option><option value="custom">自定义</option></select></label><label>间隔（秒）<input id="interval" type="number" min="1" step="1" value="600" required></label></div><div class="row"><button id="saveSchedule" type="submit">开启定时拍照</button><span id="scheduleDirty" class="warn" role="status"></span></div><div class="result"><p id="scheduledTaskStatus" role="status">暂无定时拍照记录</p><p id="scheduledSuccess" class="muted">最近成功：暂无</p></div><p class="muted">启用时立即尝试一次；忙或离线时跳过，不补拍。</p></form></section>
+<header><h1>培养箱相机</h1><div class="tools"><a href="/">返回培养箱监测</a><button id="themeToggle" type="button">深色模式</button></div></header>
+<div class="device-bar row" aria-label="设备状态">
+  <div class="tools"><span id="online" class="badge muted">相机连接中</span><span id="lightingStatus" class="badge muted">照明状态读取中</span></div>
+  <span id="deviceStatus" class="muted" role="status">等待设备状态</span>
 </div>
-<section aria-label="最新照片"><div class="row"><h2>最新照片</h2><time id="latestTime" class="muted"></time></div><p id="latestEmpty" class="empty">暂无照片</p><button id="latestButton" type="button" aria-label="查看最新照片" hidden><img id="latestImage" alt="培养箱最新照片"></button></section>
-<section aria-label="DPC 拍摄结果"><div class="row"><h2>DPC 拍摄结果</h2><span id="dpcStatus" class="muted">尚未开始</span></div><div id="dpcPhotos" class="gallery"></div><div id="dpcReconstruction" class="result" hidden><h2>重建图</h2><p class="muted">待接入 DPC 重建算法</p></div></section>
+<p id="message" role="status" hidden></p>
+<div class="controls" aria-label="拍照控制">
+  <section class="control-card" aria-labelledby="manualTitle">
+    <div class="stack">
+      <h2 id="manualTitle">立即拍摄</h2>
+      <label for="captureMode">拍照模式</label>
+      <select id="captureMode"><option value="ordinary">普通 · 单张</option><option value="dpc">DPC · 四方向</option></select>
+      <p id="captureHelp" class="muted">使用当前照明拍摄一张。</p>
+      <button id="capture" class="primary" type="button" disabled>拍摄一张</button>
+    </div>
+  </section>
+  <section class="control-card" aria-labelledby="scheduleTitle">
+    <form id="scheduleForm" class="stack">
+      <div class="row"><h2 id="scheduleTitle">定时计划</h2><span id="scheduleStatus" class="badge muted" role="status">读取中</span></div>
+      <div class="countdown-panel"><p id="scheduleCadence" class="muted"></p><p id="nextCapture">尚未启用</p><p id="nextCaptureTime" class="muted"></p></div>
+      <label class="switch-label"><input id="enabled" type="checkbox" role="switch">启用定时拍照</label>
+      <label>拍照模式<select id="scheduleMode"><option value="ordinary">普通 · 单张</option><option value="dpc">DPC · 四方向</option></select></label>
+      <div class="schedule-fields">
+        <label>拍照间隔<select id="intervalPreset"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="300">5 分钟</option><option value="600" selected>10 分钟</option><option value="custom">自定义</option></select></label>
+        <label>间隔（秒）<input id="interval" type="number" min="1" step="1" value="600" required></label>
+      </div>
+      <div class="row"><button id="saveSchedule" type="submit" disabled>保存计划</button><span id="scheduleDirty" class="warn" role="status"></span></div>
+      <div class="result"><p id="scheduledTaskStatus" role="status">暂无定时拍照记录</p><p id="scheduledSuccess" class="muted"></p></div>
+    </form>
+  </section>
+</div>
+<section aria-labelledby="captureResultTitle">
+  <div class="row"><h2 id="captureResultTitle">拍摄结果</h2><time id="runTime" class="muted"></time></div>
+  <p id="runStatus" class="muted" role="status">暂无拍摄任务</p>
+  <div id="runFrames" class="frame-grid" hidden></div>
+</section>
 <section aria-label="历史照片"><div class="row"><h2>历史照片</h2><div class="tools"><label><input id="selectPage" type="checkbox"> 全选当前页</label><button id="delete" type="button" disabled>删除所选</button></div></div><div id="gallery" class="gallery"></div><p id="galleryEmpty" class="empty">暂无照片</p><div class="tools pager"><button id="prev" type="button" disabled>上一页</button><span id="pageInfo" class="muted">第 1 页</span><button id="next" type="button" disabled>下一页</button></div></section>
 <footer>照片按拍摄时间倒序显示；环境数据匹配拍摄前后 30 秒内最近的采样。查看调整不修改原图。</footer>
 </main>
@@ -41,10 +80,25 @@ dialog { width:min(1000px,96vw); max-height:94vh; border:1px solid var(--line); 
 "use strict";
 const $ = id => document.getElementById(id);
 const dateText = ts => new Date(ts * 1000).toLocaleString("zh-CN", {hour12:false});
-const states = {pending:"等待执行",capturing:"拍摄中",uploading:"上传中",completed:"完成",failed:"失败",skipped:"已跳过"};
-const reasons = {camera_offline:"相机离线",camera_busy:"设备忙",camera_not_ready:"相机未就绪",capture_timeout:"任务超时",camera_disconnected:"相机断开连接",server_restarted:"服务器已重启",photo_not_found:"照片不存在",photo_delete_failed:"删除失败"};
-const state = {page:1,items:[],selected:new Set(),latest:null,refreshing:false,scheduleDirty:false,scheduleLoaded:false,schedule:null,statusReceivedAt:0,serverTs:0,connected:false,taskId:null,dpcId:null,requesting:false,rotation:0,flipped:false,image:null};
-function message(text, error=false) { $("message").textContent=text; $("message").className=error ? "bad" : "good"; }
+const states = {running:"进行中",pending:"等待相机",capturing:"拍摄中",uploading:"上传中",completed:"完成",failed:"失败",skipped:"已跳过"};
+const reasons = {
+  camera_offline:"相机离线",camera_busy:"相机忙",camera_not_ready:"相机未就绪",
+  capture_timeout:"拍摄超时",camera_disconnected:"相机断开连接",server_restarted:"服务器已重启",
+  lighting_not_configured:"未配置照明设备",lighting_offline:"照明设备离线",
+  lighting_unsupported:"照明固件需要升级",lighting_ack_timeout:"等待照明确认超时",
+  lighting_state_mismatch:"照明反馈与指定图案不符",lighting_lost:"拍摄时失去照明确认",
+  capture_light_busy:"照明已被其他任务占用",capture_light_expired:"照明锁已失效",
+  lighting_restore_failed:"未收到照明恢复确认",photo_not_found:"照片不存在",photo_delete_failed:"删除失败"
+};
+const directions = ["UP","DOWN","LEFT","RIGHT"];
+const state = {page:1,items:[],selected:new Set(),refreshing:false,scheduleDirty:false,
+  scheduleLoaded:false,schedule:null,statusReceivedAt:0,serverTs:0,connected:false,status:null,
+  runVersion:null,galleryVersion:null,galleryRequest:0,requesting:false,saving:false,rotation:0,flipped:false,image:null};
+function message(text, error=false) {
+  $("message").hidden=!text;
+  $("message").textContent=text;
+  $("message").className=error ? "bad" : "good";
+}
 async function api(path, options={}) {
   const response = await fetch("/api/v1/camera" + path, {cache:"no-store",...options});
   const result = await response.json();
@@ -62,39 +116,107 @@ function selection() {
   $("selectPage").indeterminate=state.selected.size > 0 && state.selected.size < state.items.length;
   $("selectPage").disabled=!state.items.length;
 }
-async function loadGallery() {
-  let result=await api(`/photos?page=${state.page}`);
-  if (state.page > 1 && !result.items.length) { state.page=Math.max(1,Math.ceil(result.total/result.page_size)); result=await api(`/photos?page=${state.page}`); }
-  state.items=result.items; state.selected.clear(); $("gallery").replaceChildren();
-  for (const photo of state.items) {
-    const card=document.createElement("article"); card.className="photo";
-    const open=document.createElement("button"); open.type="button"; open.className="open"; open.setAttribute("aria-label","查看照片 " + dateText(photo.captured_at)); open.onclick=() => showPhoto(photo.photo_id);
-    const image=document.createElement("img"); image.src=photo.file_url; image.alt="培养箱照片"; image.loading="lazy"; open.append(image);
-    const label=document.createElement("label"), box=document.createElement("input"); box.type="checkbox"; box.dataset.photoId=photo.photo_id;
-    box.onchange=() => { if (box.checked) state.selected.add(photo.photo_id); else state.selected.delete(photo.photo_id); selection(); };
-    label.append(box,document.createTextNode(dateText(photo.captured_at))); card.append(open,label); $("gallery").append(card);
+function photoCard(photo, caption, selectable=false) {
+  const card=document.createElement("article");
+  card.className="photo";
+  const open=document.createElement("button");
+  open.type="button";
+  open.className="open";
+  open.setAttribute("aria-label","查看照片 " + caption);
+  open.onclick=() => showPhoto(photo.photo_id);
+  const image=document.createElement("img");
+  image.src=photo.file_url;
+  image.alt=caption;
+  image.loading="lazy";
+  open.append(image);
+  const label=document.createElement(selectable ? "label" : "p");
+  label.className="caption";
+  if (selectable) {
+    const box=document.createElement("input");
+    box.type="checkbox";
+    box.dataset.photoId=photo.photo_id;
+    box.checked=state.selected.has(photo.photo_id);
+    box.onchange=() => {
+      if (box.checked) state.selected.add(photo.photo_id);
+      else state.selected.delete(photo.photo_id);
+      selection();
+    };
+    label.append(box);
   }
-  $("galleryEmpty").hidden=result.total > 0; $("prev").disabled=state.page === 1; $("next").disabled=state.page * result.page_size >= result.total;
-  $("pageInfo").textContent=`第 ${state.page} / ${Math.max(1,Math.ceil(result.total/result.page_size))} 页 · 共 ${result.total} 张`; selection();
+  label.append(document.createTextNode(caption));
+  card.append(open,label);
+  return card;
 }
-async function loadLatest(force=false) {
-  const photo=await api("/photos/latest"), changed=photo?.photo_id !== state.latest?.photo_id;
-  state.latest=photo; $("latestEmpty").hidden=!!photo; $("latestButton").hidden=!photo;
-  $("latestTime").textContent=photo ? dateText(photo.captured_at) : "";
-  if (photo && (changed || force)) $("latestImage").src=photo.file_url;
-  if (changed || force) await loadGallery();
+async function loadGallery() {
+  const request=++state.galleryRequest;
+  let result=await api(`/gallery?page=${state.page}`);
+  if (request !== state.galleryRequest) return;
+  if (state.page > 1 && !result.items.length) {
+    state.page=Math.max(1,Math.ceil(result.total/result.page_size));
+    result=await api(`/gallery?page=${state.page}`);
+    if (request !== state.galleryRequest) return;
+  }
+  state.items=result.items.flatMap(group => group.photos);
+  state.selected=new Set(state.items.filter(photo => state.selected.has(photo.photo_id)).map(photo => photo.photo_id));
+  $("gallery").replaceChildren();
+  for (const group of result.items) {
+    const entry=document.createElement("article");
+    entry.className="gallery-group";
+    const heading=document.createElement("h3");
+    const mode=group.mode === "dpc" ? "DPC" : "普通";
+    const source=group.source === "scheduled" ? "定时" : group.source === "manual" ? "手动" : "";
+    heading.textContent=[mode,source,dateText(group.created_at ?? group.last_photo_at)].filter(Boolean).join(" · ");
+    const frames=document.createElement("div");
+    frames.className="frame-grid";
+    for (const photo of group.photos) frames.append(photoCard(photo,photo.pattern || dateText(photo.captured_at),true));
+    entry.append(heading,frames);
+    $("gallery").append(entry);
+  }
+  $("galleryEmpty").hidden=result.total > 0;
+  $("prev").disabled=state.page === 1;
+  $("next").disabled=state.page * result.page_size >= result.total;
+  $("pageInfo").textContent=`第 ${state.page} / ${Math.max(1,Math.ceil(result.total/result.page_size))} 页 · 共 ${result.total} 个任务`;
+  selection();
 }
-const activeStates = ["pending","capturing","uploading"];
 function taskTone(task) { return task.status === "completed" ? "good" : task.status === "failed" ? "bad" : task.status === "skipped" ? "warn" : ""; }
 function taskText(task) { return (states[task.status] || task.status) + (task.reason ? " · " + (reasons[task.reason] || task.reason) : ""); }
-function renderManual(task) {
-  $("taskStatus").textContent=task ? taskText(task) : "暂无手动拍照记录";
-  $("taskStatus").className=task ? taskTone(task) : "muted";
-  $("manualTime").textContent=task ? dateText(task.created_at) : "";
-  const step=task ? ["pending","capturing","uploading","completed"].indexOf(task.status) : -1;
-  for (const [index,item] of [...$("captureSteps").children].entries()) {
-    item.className=step === 3 || index < step ? "done" : index === step ? "current" : "";
-    if (index === step) item.setAttribute("aria-current","step"); else item.removeAttribute("aria-current");
+function renderRun(run) {
+  const version=JSON.stringify(run);
+  if (version === state.runVersion) return;
+  state.runVersion=version;
+  const frames=$("runFrames");
+  frames.hidden=!run;
+  frames.replaceChildren();
+  $("runTime").textContent=run ? dateText(run.created_at) : "";
+  $("runStatus").className=run ? taskTone(run) : "muted";
+  if (!run) { $("runStatus").textContent="暂无拍摄任务"; return; }
+
+  const dpc=run.mode === "dpc";
+  const slots=dpc ? directions : ["原图"];
+  const failed=run.steps.findIndex(frame => frame.capture_status === "failed");
+  const failedDirection=dpc && run.status === "failed" ? directions[failed >= 0 ? failed : run.completed_count] : null;
+  $("runStatus").textContent=[
+    (run.source === "scheduled" ? "定时" : "手动") + (dpc ? " DPC" : "普通拍摄"),
+    taskText(run),
+    dpc ? `${run.completed_count}/4` : "",
+    failedDirection ? "失败方向 " + failedDirection : ""
+  ].filter(Boolean).join(" · ");
+  frames.className=dpc ? "frame-grid" : "frame-grid single-frame";
+  for (const [index,label] of slots.entries()) {
+    const frame=dpc ? run.steps.find(item => item.step === index) : run.steps[0];
+    if (frame?.photo_id) {
+      frames.append(photoCard(frame,label));
+      continue;
+    }
+    const placeholder=document.createElement("div");
+    placeholder.className="frame-placeholder";
+    const title=document.createElement("strong"), detail=document.createElement("p");
+    title.textContent=label;
+    detail.textContent=frame?.capture_status === "completed" ? "原图已删除" :
+      frame ? taskText({status:frame.capture_status,reason:frame.reason}) :
+      run.status === "running" ? (index === run.completed_count && dpc ? "准备照明" : "等待拍摄") : "未拍摄";
+    placeholder.append(title,detail);
+    frames.append(placeholder);
   }
 }
 function syncPreset() { $("intervalPreset").value=["30","60","300","600"].includes($("interval").value) ? $("interval").value : "custom"; }
@@ -122,86 +244,107 @@ function renderCountdown() {
   $("nextCapture").textContent=text; $("nextCapture").className=enabled && tone !== "good" ? tone : "";
   $("nextCaptureTime").textContent=enabled && schedule.next_capture_at !== null ? "计划时间：" + dateText(schedule.next_capture_at) : "开启后将在服务器自动执行";
   const interval=schedule.interval_s;
-  $("scheduleCadence").textContent=enabled ? `每 ${interval%60 === 0 ? interval/60 + " 分钟" : interval + " 秒"}尝试一次` : "自动拍摄计划";
+  $("scheduleCadence").textContent=enabled ? `${schedule.mode === "dpc" ? "DPC" : "普通拍摄"} · 每 ${interval%60 === 0 ? interval/60 + " 分钟" : interval + " 秒"}尝试一次` : "";
+}
+function renderCaptureControl() {
+  const status=state.status, lighting=status?.lighting;
+  const dpc=$("captureMode").value === "dpc";
+  const lightIssue=dpc && (!lighting?.online || !lighting?.supported || lighting?.locked);
+  $("captureHelp").textContent=!dpc ? "使用当前照明拍摄一张。" :
+    lighting?.locked ? "照明正在被拍摄任务占用。" :
+    !lighting?.online ? "DPC 需要照明设备在线。" :
+    !lighting.supported ? "DPC 需要更新照明固件。" : "按上、下、左、右拍摄四张，结束后恢复照明。";
+  $("capture").disabled=state.requesting || !state.connected || !status?.ready || status.busy || lightIssue;
+  $("capture").textContent=state.requesting ? "正在发送…" : dpc ? "开始 DPC 拍摄" : "拍摄一张";
 }
 async function refresh() {
-  if (state.refreshing) return; state.refreshing=true;
+  if (state.refreshing) return;
+  state.refreshing=true;
   try {
     const status=await api("/status");
-    state.connected=true; state.schedule=status.schedule; state.serverTs=status.server_ts; state.statusReceivedAt=performance.now();
-    $("online").textContent=status.online ? "在线" : "离线"; $("online").className="badge " + (status.online ? "good" : "bad");
-    const active=status.current_task;
-    $("deviceStatus").textContent=!status.online ? "相机离线" : active && activeStates.includes(active.status) ? (active.source === "scheduled" ? "定时拍照 · " : "手动拍照 · ") + states[active.status] : status.busy ? "设备忙" : status.ready ? "空闲，可拍照" : "等待相机就绪";
-    $("capture").disabled=state.requesting || !status.ready || status.busy;
-    $("capture").textContent=state.requesting ? "正在发送请求…" : status.busy ? (active?.source === "manual" ? states[active.status] + "…" : "设备忙，请稍候") : "拍摄一张";
-    if (!state.scheduleLoaded || !state.scheduleDirty) { $("enabled").checked=status.schedule.enabled; $("interval").value=status.schedule.interval_s; syncPreset(); state.scheduleLoaded=true; }
-    scheduleAction(); renderCountdown();
-    const task=state.taskId ? await api("/captures/" + encodeURIComponent(state.taskId)) : status.latest_manual_task;
-    renderManual(task);
-    if (task && !activeStates.includes(task.status)) {
-      if (state.taskId) message("手动拍照：" + taskText(task),task.status === "failed");
-      state.taskId=null;
+    state.connected=true;
+    state.status=status;
+    state.schedule=status.schedule;
+    state.serverTs=status.server_ts;
+    state.statusReceivedAt=performance.now();
+    $("online").textContent=status.online ? "相机在线" : "相机离线";
+    $("online").className="badge " + (status.online ? "good" : "bad");
+    const lighting=status.lighting;
+    $("lightingStatus").textContent=lighting?.locked ? "照明已锁定" : !lighting?.online ? "照明离线" :
+      lighting.supported ? "照明在线" : "照明固件待更新";
+    $("lightingStatus").className="badge " + (lighting?.locked ? "warn" : lighting?.online ? "good" : "muted");
+    $("deviceStatus").textContent=!status.online ? "" : status.busy ? "相机忙" : status.ready ? "相机就绪" : "等待相机就绪";
+    renderCaptureControl();
+    if (!state.scheduleLoaded || !state.scheduleDirty) {
+      $("enabled").checked=status.schedule.enabled;
+      $("interval").value=status.schedule.interval_s;
+      $("scheduleMode").value=status.schedule.mode || "ordinary";
+      syncPreset();
+      state.scheduleLoaded=true;
     }
-    const scheduled=status.latest_scheduled_task;
-    $("scheduledTaskStatus").textContent=scheduled ? "上次尝试：" + dateText(scheduled.created_at) + " · " + taskText(scheduled) : "暂无定时拍照记录";
+    $("saveSchedule").disabled=state.saving;
+    scheduleAction();
+    renderCountdown();
+    const scheduled=status.latest_scheduled_run || status.latest_scheduled_task;
+    $("scheduledTaskStatus").textContent=scheduled ? "上次尝试 · " + dateText(scheduled.created_at) + " · " + taskText(scheduled) : "暂无定时拍照记录";
     $("scheduledTaskStatus").className=scheduled ? taskTone(scheduled) : "muted";
-    $("scheduledSuccess").textContent="最近成功：" + (status.last_scheduled_success_at ? dateText(status.last_scheduled_success_at) : "暂无");
-    await loadLatest(!state.initialized); state.initialized=true;
-  } catch (error) { state.connected=false; $("online").textContent="连接失败"; $("online").className="badge bad"; $("deviceStatus").textContent="无法获取最新设备状态"; $("capture").disabled=true; renderCountdown(); message(error.message,true); }
-  finally { state.refreshing=false; }
+    $("scheduledSuccess").textContent=status.last_scheduled_success_at ? "最近成功 · " + dateText(status.last_scheduled_success_at) : "";
+    const run=status.current_run || status.latest_run || null;
+    renderRun(run);
+    const galleryVersion=JSON.stringify([run?.run_id, ...((run?.steps || []).map(frame => frame.photo_id))]);
+    if (galleryVersion !== state.galleryVersion) {
+      await loadGallery();
+      state.galleryVersion=galleryVersion;
+    }
+  } catch (error) {
+    state.connected=false;
+    $("online").textContent="连接失败";
+    $("online").className="badge bad";
+    $("deviceStatus").textContent="无法获取设备状态";
+    renderCaptureControl();
+    renderCountdown();
+    message(error.message,true);
+  } finally { state.refreshing=false; }
 }
 $("capture").onclick=async () => {
-  state.requesting=true; $("capture").disabled=true; $("capture").textContent="正在发送请求…";
-  try {
-    if ($("captureMode").value === "dpc") {
-      const sequence=await api("/dpc",{...jsonOptions("POST",{}),headers:{"Content-Type":"application/json","X-Requested-With":"dashboard"}});
-      state.dpcId=sequence.sequence_id; message("DPC 序列已开始"); await refreshDpc();
-    } else {
-      const task=await api("/ordinary",{...jsonOptions("POST",{}),headers:{"Content-Type":"application/json","X-Requested-With":"dashboard"}});
-      state.taskId=task.task_id; renderManual(task); message("普通照明拍照请求已发送");
-    }
-  }
-  catch (error) { if (error.taskId) state.taskId=error.taskId; message(error.message,true); }
+  state.requesting=true;
+  renderCaptureControl();
+  message("");
+  const request=jsonOptions("POST",{mode:$("captureMode").value});
+  request.headers["X-Requested-With"]="dashboard";
+  try { renderRun(await api("/runs",request)); }
+  catch (error) { message(error.message,true); }
   finally { state.requesting=false; }
   await refresh();
+  renderCaptureControl();
 };
-$("captureMode").onchange=() => { $("capture").textContent=$("captureMode").value === "dpc" ? "开始 DPC 拍摄" : "拍摄一张"; };
-async function refreshDpc() {
-  if (!state.dpcId) return;
-  try {
-    const result=await api("/dpc/" + encodeURIComponent(state.dpcId));
-    $("dpcStatus").textContent=result.status === "failed" ? "拍摄失败 · " + (result.reason || "") : result.status === "completed" ? "拍摄完成" : "拍摄中";
-    $("dpcPhotos").replaceChildren();
-    for (const step of result.steps) {
-      const card=document.createElement("article"); card.className="photo";
-      const title=document.createElement("strong"); title.textContent=step.pattern || "等待步骤"; card.append(title);
-      if (step.file_url) { const image=document.createElement("img"); image.src=step.file_url; image.alt=step.pattern + " 原始照片"; card.append(image); }
-      else { const status=document.createElement("p"); status.className="muted"; status.textContent=step.reason || step.capture_status || "等待拍摄"; card.append(status); }
-      $("dpcPhotos").append(card);
-    }
-    $("dpcReconstruction").hidden=result.status !== "completed";
-    if (result.status === "completed" || result.status === "failed") state.dpcId=null;
-  } catch (error) { $("dpcStatus").textContent=error.message; }
-}
+$("captureMode").onchange=renderCaptureControl;
 $("scheduleForm").oninput=event => {
   if (event.target.id === "intervalPreset" && event.target.value !== "custom") $("interval").value=event.target.value;
   if (event.target.id === "interval") syncPreset();
   state.scheduleDirty=true; scheduleAction();
 };
 $("scheduleForm").onsubmit=async event => {
-  event.preventDefault(); $("saveSchedule").disabled=true;
-  try { await api("/schedule",jsonOptions("PUT",{enabled:$("enabled").checked,interval_s:Number($("interval").value)})); state.scheduleDirty=false; message("定时配置已保存"); await refresh(); }
-  catch (error) { message(error.message,true); } finally { $("saveSchedule").disabled=false; }
+  event.preventDefault();
+  state.saving=true;
+  $("saveSchedule").disabled=true;
+  try {
+    await api("/schedule",jsonOptions("PUT",{enabled:$("enabled").checked,
+      interval_s:Number($("interval").value),mode:$("scheduleMode").value}));
+    state.scheduleDirty=false;
+    message("定时计划已保存");
+    await refresh();
+  } catch (error) { message(error.message,true); }
+  finally { state.saving=false; $("saveSchedule").disabled=false; }
 };
 $("selectPage").onchange=() => { for (const box of $("gallery").querySelectorAll("input")) { box.checked=$("selectPage").checked; if (box.checked) state.selected.add(box.dataset.photoId); else state.selected.delete(box.dataset.photoId); } selection(); };
 $("delete").onclick=async () => {
-  if (!state.selected.size || !confirm(`删除所选 ${state.selected.size} 张照片及对应任务记录？`)) return;
+  if (!state.selected.size || !confirm(`删除所选 ${state.selected.size} 张原图？`)) return;
   $("delete").disabled=true;
-  try { const result=await api("/photos/delete",jsonOptions("POST",{photo_ids:[...state.selected]})); message(`已删除 ${result.deleted.length} 张` + (result.failed.length ? "；未删除：" + result.failed.map(item => item.photo_id + "（" + (reasons[item.reason] || item.reason) + "）").join("、") : ""), result.failed.length > 0); await loadLatest(true); }
+  try { const result=await api("/photos/delete",jsonOptions("POST",{photo_ids:[...state.selected]})); message(`已删除 ${result.deleted.length} 张` + (result.failed.length ? "；未删除：" + result.failed.map(item => item.photo_id + "（" + (reasons[item.reason] || item.reason) + "）").join("、") : ""), result.failed.length > 0); await loadGallery(); await refresh(); }
   catch (error) { message(error.message,true); } finally { selection(); }
 };
-for (const [id,step] of [["prev",-1],["next",1]]) $(id).onclick=async () => { $(id).disabled=true; state.page+=step; try { await loadGallery(); } catch (error) { state.page-=step; message(error.message,true); $(id).disabled=false; } };
-$("latestButton").onclick=() => { if (state.latest) showPhoto(state.latest.photo_id); };
+for (const [id,step] of [["prev",-1],["next",1]]) $(id).onclick=async () => { $(id).disabled=true; state.page+=step; state.selected.clear(); try { await loadGallery(); } catch (error) { state.page-=step; message(error.message,true); $(id).disabled=false; } };
 function resetView() { state.rotation=0; state.flipped=false; $("zoom").value=100; $("cropX").value=0; $("cropY").value=0; $("flip").setAttribute("aria-pressed","false"); drawPhoto(); }
 function drawPhoto() {
   const image=state.image; if (!image) return;
@@ -227,7 +370,7 @@ $("rotate").onclick=() => { state.rotation=(state.rotation+90)%360; drawPhoto();
 $("flip").onclick=() => { state.flipped=!state.flipped; $("flip").setAttribute("aria-pressed",String(state.flipped)); drawPhoto(); };
 $("resetView").onclick=resetView;
 for (const id of ["zoom","cropX","cropY"]) $(id).oninput=drawPhoto;
-refresh(); setInterval(refresh,2000); setInterval(refreshDpc,1000); setInterval(renderCountdown,1000);
+refresh(); setInterval(refresh,1000); setInterval(renderCountdown,1000);
 </script>
 </body>
 </html>

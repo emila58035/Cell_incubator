@@ -138,12 +138,7 @@ class CameraClient:
             if photo.exists():
                 photo.unlink()
             self.busy = False
-            current = self.socket
-            if current is not None:
-                try:
-                    await current.send(json.dumps({"type": "heartbeat", "busy": False}))
-                except (OSError, WebSocketException):
-                    pass
+            self.idle_notice.set()
 
     async def read(self, socket):
         async for raw in socket:
@@ -176,8 +171,12 @@ class CameraClient:
 
     async def heartbeat(self, socket):
         while True:
+            self.idle_notice.clear()
             await socket.send(json.dumps({"type": "heartbeat", "busy": self.busy}))
-            await asyncio.sleep(self.heartbeat_interval)
+            try:
+                await asyncio.wait_for(self.idle_notice.wait(), self.heartbeat_interval)
+            except asyncio.TimeoutError:
+                pass
 
     async def session(self, socket):
         connected = json.loads(await asyncio.wait_for(socket.recv(), self.ack_timeout))
@@ -205,6 +204,7 @@ class CameraClient:
             await asyncio.gather(reader, heartbeat, return_exceptions=True)
 
     async def run(self):
+        self.idle_notice = asyncio.Event()
         self.temp_dir.mkdir(parents=True, exist_ok=True)
         # Only our own temporary images in the configured dedicated directory.
         for photo in self.temp_dir.glob("capture-*.jpg"):

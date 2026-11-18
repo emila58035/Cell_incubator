@@ -14,88 +14,214 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 import websockets
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SERVER_DIR.parent / "camera"))
-from simulator import SimulatedCamera
 
 CAMERA_TOKEN = "c" * 64
 DEVICE_TOKEN = "e" * 64
 
 
-async def run(base: str, root: Path) -> None:
-    stream = base.replace("http://", "ws://") + "/api/v1/device-stream"
-    async with websockets.connect(stream, additional_headers={"Authorization": f"Bearer {DEVICE_TOKEN}"}) as esp:
-        await esp.recv()
-        await esp.send(json.dumps({"type": "hello"}))
-        await esp.recv()
+async def run(base: str) -> None:
+    async def request(path, payload=None, method="GET", expected=200):
+        def send():
+            req = urllib.request.Request(base + "/api/v1/camera" + path,
+                                         method=method, data=None if payload is None else json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json", "X-Requested-With": "dashboard"})
+            try:
+                response = urllib.request.urlopen(req, timeout=4)
+            except urllib.error.HTTPError as exc:
+                response = exc
+            with response:
+                assert response.code == expected, (path, response.code, response.read())
+                return json.load(response)
+        return await asyncio.to_thread(send)
 
-        async def receive_patterns():
-            patterns = []
-            while len(patterns) < 4:
-                command = json.loads(await asyncio.wait_for(esp.recv(), 5))
-                assert command["command"] == "set_light_pattern"
-                pattern = command["params"]["pattern"]
-                patterns.append(pattern)
-                await esp.send(json.dumps({
-                    "type": "command_ack", "command_id": command["command_id"], "status": "applied",
-                }))
-            return patterns
+    async def receive(websocket, kind):
+        message = json.loads(await asyncio.wait_for(websocket.recv(), 4))
+        assert message["type"] == kind, message
+        return message
 
-        image = root / "input.png"
-        image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000000000000000000000000000000000000"))
-        camera = SimulatedCamera(base, CAMERA_TOKEN, image, root / "camera-temp", capture_delay_s=0.03)
-        camera_task = asyncio.create_task(camera.run())
+    async def no_message(websocket):
         try:
-            deadline = time.monotonic() + 8
-            while True:
-                try:
-                    with urllib.request.urlopen(base + "/api/v1/camera/status", timeout=1) as response:
-                        if json.load(response)["ready"]:
-                            break
-                except OSError:
-                    pass
-                if time.monotonic() > deadline:
-                    raise AssertionError("camera simulator did not become ready")
-                await asyncio.sleep(0.05)
+            raise AssertionError(await asyncio.wait_for(websocket.recv(), 0.18))
+        except asyncio.TimeoutError:
+            pass
 
-            patterns_task = asyncio.create_task(receive_patterns())
-            request = urllib.request.Request(
-                base + "/api/v1/camera/dpc", method="POST", data=b"{}",
-                headers={"Content-Type": "application/json", "X-Requested-With": "dashboard"},
+    async def heartbeat(camera, busy):
+        await camera.send(json.dumps({"type": "heartbeat", "busy": busy}))
+        await receive(camera, "heartbeat_ack")
+
+    async def upload(camera, task_id):
+        for status in ("capturing", "uploading"):
+            await camera.send(json.dumps({"type": "capture_status", "task_id": task_id, "status": status}))
+            await receive(camera, "capture_status_ack")
+
+        def send():
+            req = urllib.request.Request(
+                base + f"/api/v1/camera/captures/{task_id}/image?captured_at={time.time()}",
+                method="POST", data=bytes.fromhex("89504e470d0a1a0a0000000000000000000000000000000000000000"),
+                headers={"Content-Type": "image/png", "Authorization": f"Bearer {CAMERA_TOKEN}"},
             )
-            with urllib.request.urlopen(request, timeout=3) as response:
-                sequence_id = json.load(response)["sequence_id"]
-            observed = await patterns_task
-            assert observed == ["UP", "DOWN", "LEFT", "RIGHT"], observed
+            with urllib.request.urlopen(req, timeout=4) as response:
+                assert response.code == 201
+                return json.load(response)
+        return await asyncio.to_thread(send)
 
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                with urllib.request.urlopen(base + f"/api/v1/camera/dpc/{sequence_id}", timeout=2) as response:
-                    result = json.load(response)
-                if result["status"] in {"completed", "failed"}:
+    websocket_base = base.replace("http://", "ws://")
+    async with websockets.connect(websocket_base + "/api/v1/camera-stream",
+                                  additional_headers={"Authorization": f"Bearer {CAMERA_TOKEN}"}) as camera:
+        await receive(camera, "connected")
+        await heartbeat(camera, False)
+
+        # The ordinary path works without any lighting controller connection.
+        ordinary = await request("/runs", {"mode": "ordinary"}, "POST", 201)
+        frame = await receive(camera, "capture")
+        await upload(camera, frame["task_id"])
+        await heartbeat(camera, False)
+        assert (await request(f"/runs/{ordinary['run_id']}"))["completed_count"] == 1
+
+        async with websockets.connect(websocket_base + "/api/v1/device-stream",
+                                      additional_headers={"Authorization": f"Bearer {DEVICE_TOKEN}"}) as esp:
+            await receive(esp, "connected")
+            await esp.send(json.dumps({"type": "hello", "capture_light": True}))
+            await receive(esp, "hello_ack")
+            normal_light = {"light": False, "light_pct": 0, "light_pattern": "FULL"}
+
+            async def ack(command, run_id, pattern):
+                state = {"target_temperature": 37, "heater_on": True, "heater_pwm": 0,
+                         "fan": False, "fan_pct": 0, "valve_enabled": True, "valve": False}
+                light = normal_light if run_id is None else {"light": True, "light_pct": 100, "light_pattern": pattern}
+                await esp.send(json.dumps({"type": "command_ack", "command_id": command["command_id"],
+                                           "status": "applied",
+                                           "control_state": {**state, **light, "capture_light_run_id": run_id}}))
+
+            async def complete_dpc(run_id, source):
+                for step, pattern in enumerate(("UP", "DOWN", "LEFT", "RIGHT")):
+                    command = await receive(esp, "command")
+                    assert command["command"] == "capture_light"
+                    params = command["params"]
+                    assert (params["action"], params["run_id"], params["pattern"]) == (
+                        "begin" if step == 0 else "step", run_id, pattern
+                    )
+                    await no_message(camera)
+                    if step == 0:
+                        status = await request("/status")
+                        assert status["current_run"]["run_id"] == run_id and status["lighting"]["locked"]
+                        assert (await request("/lighting"))["locked"]
+                        assert (await request("/runs", {"mode": "ordinary"}, "POST", 409))["detail"]["reason"] == "camera_busy"
+                        rejected = await asyncio.to_thread(request_light, base)
+                        assert rejected == 409
+                    await ack(command, run_id, pattern)
+                    frame = await receive(camera, "capture")
+                    await upload(camera, frame["task_id"])
+                    if step < 3:
+                        await no_message(esp)
+                    await heartbeat(camera, False)
+                end = await receive(esp, "command")
+                assert end["params"]["run_id"] == run_id and end["params"]["action"] == "end"
+                await ack(end, None, None)
+                result = await wait_result(run_id)
+                assert result["status"] == "completed" and result["source"] == source, result
+                assert [step["pattern"] for step in result["steps"]] == ["UP", "DOWN", "LEFT", "RIGHT"]
+                assert result["completed_count"] == 4
+                assert not (await request("/lighting"))["locked"]
+                return result
+
+            async def wait_result(run_id):
+                for _ in range(80):
+                    result = await request(f"/runs/{run_id}")
+                    if result["status"] != "running":
+                        return result
+                    await asyncio.sleep(0.05)
+                raise AssertionError(result)
+
+            ordinary = await request("/runs", {"mode": "ordinary"}, "POST", 201)
+            frame = await receive(camera, "capture")
+            await no_message(esp)
+            assert await asyncio.to_thread(request_light, base) == 200
+            command = await receive(esp, "command")
+            assert command["command"] == "set_light_pattern"
+            await ack(command, None, None)
+            await upload(camera, frame["task_id"])
+            await heartbeat(camera, False)
+            assert (await wait_result(ordinary["run_id"]))["status"] == "completed"
+
+            manual = await request("/dpc", {}, "POST")
+            result = await complete_dpc(manual["sequence_id"], "manual")
+            compatibility = await request(f"/dpc/{manual['sequence_id']}")
+            assert compatibility["sequence_id"] == result["run_id"] and len(compatibility["steps"]) == 4
+            removed = result["steps"][1]["photo_id"]
+            assert (await request("/photos/delete", {"photo_ids": [removed]}, "POST"))["deleted"] == [removed]
+            group = next(item for item in (await request("/gallery"))["items"] if item["run_id"] == result["run_id"])
+            assert [photo["pattern"] for photo in group["photos"]] == ["UP", "LEFT", "RIGHT"]
+            assert (await request(f"/runs/{result['run_id']}"))["completed_count"] == 4
+            legacy = await request("/dpc/legacy-dpc")
+            assert legacy["run_id"] == legacy["sequence_id"] == "legacy-dpc"
+            assert legacy["status"] == "completed" and legacy["steps"][0]["photo_id"] == "legacy-original"
+
+            assert (await request("/schedule"))["mode"] == "ordinary"
+            await request("/schedule", {"enabled": True, "interval_s": 2, "mode": "dpc"}, "PUT")
+            scheduled = (await request("/status"))["current_run"]["run_id"]
+            result = await complete_dpc(scheduled, "scheduled")
+            assert (await request("/status"))["last_scheduled_success_at"] == result["finished_at"]
+            for _ in range(100):
+                next_run = (await request("/status"))["current_run"]
+                if next_run and next_run["run_id"] != scheduled:
                     break
                 await asyncio.sleep(0.05)
-            assert result["status"] == "completed", result
-            assert [step["pattern"] for step in result["steps"]] == observed
-            assert [step["step"] for step in result["steps"]] == [0, 1, 2, 3]
-            assert all(step["photo_id"] and step["file_url"] for step in result["steps"])
-            assert [step["captured_at"] for step in result["steps"]] == sorted(
-                step["captured_at"] for step in result["steps"]
-            )
-            with closing(sqlite3.connect(root / "data.db")) as conn:
-                rows = conn.execute(
-                    "SELECT COUNT(*), COUNT(DISTINCT dpc_sequence_id) FROM camera_captures "
-                    "WHERE dpc_sequence_id=? AND status='completed'", (sequence_id,),
-                ).fetchone()
-            assert rows == (4, 1), rows
-            print("DPC SEQUENCE CHECK PASSED (4 ordered patterns, 4 grouped originals)")
-        finally:
-            camera_task.cancel()
-            await asyncio.gather(camera_task, return_exceptions=True)
+            assert next_run and next_run["run_id"] != scheduled
+            await request("/schedule", {"enabled": False, "interval_s": 600}, "PUT")
+            assert (await request("/schedule"))["mode"] == "dpc"
+            await complete_dpc(next_run["run_id"], "scheduled")
+
+            failure = await request("/runs", {"mode": "dpc"}, "POST", 201)
+            run_id = failure["run_id"]
+            first = await receive(esp, "command")
+            await ack(first, run_id, "UP")
+            frame = await receive(camera, "capture")
+            await upload(camera, frame["task_id"])
+            await heartbeat(camera, False)
+            second = await receive(esp, "command")
+            await ack(second, run_id, "DOWN")
+            frame = await receive(camera, "capture")
+            await camera.send(json.dumps({"type": "capture_status", "task_id": frame["task_id"],
+                                          "status": "failed", "reason": "driver_failure"}))
+            await receive(camera, "capture_status_ack")
+            await heartbeat(camera, False)
+            end = await receive(esp, "command")
+            assert end["params"]["action"] == "end"
+            await ack(end, None, None)
+            result = await wait_result(run_id)
+            assert result["reason"] == "driver_failure" and result["completed_count"] == 1, result
+            await no_message(camera)
+
+            lost = await request("/runs", {"mode": "dpc"}, "POST", 201)
+            first = await receive(esp, "command")
+            await ack(first, lost["run_id"], "UP")
+            await receive(camera, "capture")
+            await esp.close()
+            result = await wait_result(lost["run_id"])
+            assert result["reason"] == "lighting_offline" and result["completed_count"] == 0, result
+            await heartbeat(camera, False)
+
+    print("DPC CHECK PASSED (manual, scheduled, grouping, busy, partial failure and disconnect)")
+
+
+def request_light(base: str) -> int:
+    req = urllib.request.Request(
+        base + "/api/v1/devices/incubator-001/commands", method="POST",
+        data=b'{"command":"set_light_pattern","params":{"pattern":"FULL"}}',
+        headers={"Content-Type": "application/json", "X-Requested-With": "dashboard"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=4) as response:
+            return response.code
+    except urllib.error.HTTPError as exc:
+        return exc.code
 
 
 def main() -> None:
@@ -103,7 +229,15 @@ def main() -> None:
         root = Path(name)
         database = root / "data.db"
         with closing(sqlite3.connect(database)) as conn:
-            conn.executescript((SERVER_DIR / "schema.sql").read_text(encoding="utf-8"))
+            schema = (SERVER_DIR / "schema.sql").read_text(encoding="utf-8")
+            schema = schema.replace(",\n  run_id TEXT\n", "\n").replace(",\n  mode TEXT NOT NULL DEFAULT 'ordinary'\n", "\n")
+            conn.executescript(schema)
+            with conn:
+                conn.execute("INSERT INTO dpc_sequences VALUES ('legacy-dpc','completed',1,2,NULL)")
+                conn.execute("INSERT INTO camera_captures (task_id, device_id, source, status, created_at, finished_at, "
+                             "dpc_sequence_id, dpc_step, light_pattern) "
+                             "VALUES ('legacy-frame','camera-001','dpc','completed',1,2,'legacy-dpc',0,'UP')")
+                conn.execute("INSERT INTO camera_photos VALUES ('legacy-original','legacy-frame',2,'legacy.png')")
         tokens = root / "devices.json"
         tokens.write_text(json.dumps({
             "camera-001": {"token": CAMERA_TOKEN},
@@ -130,7 +264,7 @@ def main() -> None:
                             break
                     except OSError:
                         time.sleep(0.1)
-                asyncio.run(run(base, root))
+                asyncio.run(run(base))
             finally:
                 process.terminate()
                 try:

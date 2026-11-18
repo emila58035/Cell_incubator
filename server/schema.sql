@@ -89,7 +89,18 @@ CREATE TABLE IF NOT EXISTS camera_captures (
   reason      TEXT,
   dpc_sequence_id TEXT,
   dpc_step INTEGER,
-  light_pattern TEXT
+  light_pattern TEXT,
+  run_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS camera_runs (
+  run_id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  finished_at REAL,
+  reason TEXT
 );
 
 CREATE TABLE IF NOT EXISTS dpc_sequences (
@@ -117,7 +128,8 @@ CREATE INDEX IF NOT EXISTS idx_camera_photos_captured
 CREATE TABLE IF NOT EXISTS camera_schedule (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
   enabled    INTEGER NOT NULL DEFAULT 0,
-  interval_s INTEGER NOT NULL DEFAULT 600 CHECK (interval_s >= 1)
+  interval_s INTEGER NOT NULL DEFAULT 600 CHECK (interval_s >= 1),
+  mode TEXT NOT NULL DEFAULT 'ordinary'
 );
 
 INSERT OR IGNORE INTO camera_schedule (id, enabled, interval_s) VALUES (1, 0, 600);
