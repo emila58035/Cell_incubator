@@ -69,8 +69,10 @@ CREATE TABLE IF NOT EXISTS remote_commands (
   created_ts  INTEGER NOT NULL,
   expires_ts  INTEGER NOT NULL,
   sent_ts     INTEGER,
-  ack_ts      INTEGER,
+  ack_ts      REAL,
   ack_reason  TEXT,
+  ack_state_json TEXT,
+  ack_telemetry_id INTEGER,
   requested_by TEXT
 );
 

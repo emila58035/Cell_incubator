@@ -42,7 +42,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from camera_api import CameraAPI
 
@@ -70,7 +70,20 @@ ws_seen: dict[str, int] = {}
 # --------------------------------------------------------------------------
 # Request model
 # --------------------------------------------------------------------------
-class TelemetryIn(BaseModel):
+class ControlState(BaseModel):
+    target_temperature: Optional[float] = Field(default=None, ge=0, le=120)
+    heater_on: Optional[bool] = None
+    heater_pwm: Optional[int] = Field(default=None, ge=0, le=255)
+    light: Optional[bool] = None
+    light_pct: Optional[int] = Field(default=None, ge=0, le=100)
+    light_pattern: Optional[str] = Field(default=None, pattern="^(UP|DOWN|LEFT|RIGHT|FULL)$")
+    fan: Optional[bool] = None
+    fan_pct: Optional[int] = Field(default=None, ge=0, le=100)
+    valve_enabled: Optional[bool] = None
+    valve: Optional[bool] = None
+
+
+class TelemetryIn(ControlState):
     """One upload. Ranges reject corrupted or hostile payloads early."""
 
     # extra="ignore" rather than "forbid": a newer firmware that adds a field
@@ -91,17 +104,6 @@ class TelemetryIn(BaseModel):
     co2: Optional[int] = Field(default=None, ge=0, le=1000000)
     co2_ok: Optional[bool] = None
     co2_available: Optional[bool] = None
-
-    target_temperature: Optional[float] = Field(default=None, ge=0, le=120)
-    heater_on: Optional[bool] = None
-    heater_pwm: Optional[int] = Field(default=None, ge=0, le=255)
-    light: Optional[bool] = None
-    light_pct: Optional[int] = Field(default=None, ge=0, le=100)
-    light_pattern: Optional[str] = Field(default=None, pattern="^(UP|DOWN|LEFT|RIGHT|FULL)$")
-    fan: Optional[bool] = None
-    fan_pct: Optional[int] = Field(default=None, ge=0, le=100)
-    valve_enabled: Optional[bool] = None
-    valve: Optional[bool] = None
 
     rssi: Optional[int] = Field(default=None, ge=-120, le=0)
     heap_free: Optional[int] = Field(default=None, ge=0, le=HEAP_MAX)
@@ -369,6 +371,16 @@ def _store_telemetry(payload: TelemetryIn, authed_device: str) -> None:
 # --------------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    conn = db()
+    try:
+        with conn:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(remote_commands)")}
+            if "ack_state_json" not in columns:
+                conn.execute("ALTER TABLE remote_commands ADD COLUMN ack_state_json TEXT")
+            if "ack_telemetry_id" not in columns:
+                conn.execute("ALTER TABLE remote_commands ADD COLUMN ack_telemetry_id INTEGER")
+    finally:
+        conn.close()
     await camera_api.start()
     try:
         yield
@@ -451,7 +463,7 @@ async def _send_pending_commands(device_id: str, websocket: WebSocket) -> None:
                 })
                 conn.execute(
                     "UPDATE remote_commands SET status = 'sent', sent_ts = COALESCE(sent_ts, ?) "
-                    "WHERE command_id = ?", (now, row["command_id"])
+                    "WHERE command_id = ? AND status IN ('queued', 'sent')", (now, row["command_id"])
                 )
     finally:
         conn.close()
@@ -500,13 +512,23 @@ async def device_stream(websocket: WebSocket) -> None:
                 command_id = str(message.get("command_id", ""))
                 status = str(message.get("status", ""))
                 if command_id and status in {"applied", "rejected"}:
+                    control_state = None
+                    if status == "applied" and message.get("control_state") is not None:
+                        try:
+                            snapshot = ControlState.model_validate(message["control_state"])
+                            if snapshot.model_fields_set == set(ControlState.model_fields):
+                                control_state = snapshot.model_dump_json()
+                        except ValidationError:
+                            pass
                     conn = db()
                     try:
                         with conn:
                             conn.execute(
-                                "UPDATE remote_commands SET status = ?, ack_ts = ?, ack_reason = ? "
+                                "UPDATE remote_commands SET status = ?, ack_ts = ?, ack_reason = ?, ack_state_json = ?, "
+                                "ack_telemetry_id = COALESCE((SELECT id FROM telemetry WHERE device_id = ? "
+                                "ORDER BY recv_ts DESC, id DESC LIMIT 1), 0) "
                                 "WHERE command_id = ? AND device_id = ? AND status IN ('queued', 'sent')",
-                                (status, int(time.time()), message.get("reason"), command_id, device_id),
+                                (status, time.time(), message.get("reason"), control_state, device_id, command_id, device_id),
                             )
                     finally:
                         conn.close()
@@ -556,7 +578,10 @@ async def create_command(
             conn = db()
             try:
                 with conn:
-                    conn.execute("UPDATE remote_commands SET status = 'sent', sent_ts = ? WHERE command_id = ?", (now, command_id))
+                    conn.execute(
+                        "UPDATE remote_commands SET status = 'sent', sent_ts = ? "
+                        "WHERE command_id = ? AND status IN ('queued', 'sent')", (now, command_id)
+                    )
             finally:
                 conn.close()
         except Exception:
@@ -575,6 +600,8 @@ def command_status(device_id: str, command_id: str) -> dict[str, Any]:
         raise HTTPException(404, "command not found")
     out = dict(row)
     out["params"] = json.loads(out.pop("params_json"))
+    state_json = out.pop("ack_state_json")
+    out["control_state"] = json.loads(state_json) if state_json is not None else None
     return out
 
 
@@ -634,6 +661,11 @@ def latest(device_id: str) -> dict[str, Any]:
         ).fetchone()
         if row is None:
             raise HTTPException(404, f"no telemetry stored for {device_id}")
+        ack = conn.execute(
+            "SELECT ack_state_json, ack_ts FROM remote_commands "
+            "WHERE device_id = ? AND ack_telemetry_id = ? AND ack_state_json IS NOT NULL "
+            "ORDER BY ack_ts DESC LIMIT 1", (device_id, row["id"]),
+        ).fetchone()
         device = _device_row(conn, device_id)
         alerts = conn.execute(
             "SELECT raised_ts, kind, detail FROM alerts"
@@ -644,6 +676,9 @@ def latest(device_id: str) -> dict[str, Any]:
         conn.close()
 
     out = dict(row)
+    out["control_ack_ts"] = ack["ack_ts"] if ack is not None else None
+    if ack is not None:
+        out.update(json.loads(ack["ack_state_json"]))
     # The ingest payload calls it firmware_version and so does the dashboard;
     # only the database column is named fw_version (REMOTE_MONITORING 5.2).
     out["firmware_version"] = out.pop("fw_version", None)
@@ -655,9 +690,7 @@ def latest(device_id: str) -> dict[str, Any]:
     out["offline_after_s"] = OFFLINE_AFTER_S
     out["label"] = (device["label"] if device else None) or _label(device_id)
     # Convenience only. co2 is deliberately NOT converted.
-    out["heater_pct"] = (
-        None if row["heater_pwm"] is None else round(row["heater_pwm"] / 255 * 100, 1)
-    )
+    out["heater_pct"] = None if out["heater_pwm"] is None else round(out["heater_pwm"] / 255 * 100, 1)
     out["open_alerts"] = [dict(a) for a in alerts]
     return out
 

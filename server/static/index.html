@@ -104,10 +104,18 @@ function pill(id, active, on, off) {
 function updateControls() {
   for (const group of ["heater","light","fan","valve"]) {
     const blocked = !state.latest?.ws_connected || state.busy.has(group);
-    for (const element of document.querySelectorAll(`.actuator[data-group="${group}"] button, .actuator[data-group="${group}"] input`)) element.disabled = blocked;
+    for (const element of document.querySelectorAll(`.actuator[data-group="${group}"] :is(button, input, select)`)) element.disabled = blocked;
   }
 }
+function olderControlState(L) {
+  if (!state.latest) return false;
+  const currentId = state.latest.control_telemetry_id ?? state.latest.id;
+  const incomingId = L.control_telemetry_id ?? L.id;
+  return incomingId < currentId || (incomingId === currentId &&
+    (L.control_ack_ts ?? 0) < (state.latest.control_ack_ts ?? 0));
+}
 function renderLatest(L) {
+  if (olderControlState(L)) return;
   state.latest = L;
   $("temperature").textContent = fmt(L.temperature,2); $("humidity").textContent = fmt(L.humidity,1); $("co2").textContent = fmt(L.co2,0);
   $("targetTemperature").textContent = fmt(L.target_temperature,1);
@@ -124,7 +132,8 @@ function renderLatest(L) {
   }
   for (const [field, key, input] of [["temperature","target_temperature","temperatureInput"],["lightPattern","light_pattern","lightPatternSelect"],["fanPower","fan_pct","fanPowerInput"]]) {
     const submitted = state.submitted.get(field);
-    if (submitted !== undefined && L[key] === submitted && Number($(input).value) === submitted) { state.dirty.delete(field); state.submitted.delete(field); }
+    const value = field === "lightPattern" ? $(input).value : Number($(input).value);
+    if (submitted !== undefined && L[key] === submitted && value === submitted) { state.dirty.delete(field); state.submitted.delete(field); }
   }
   if (!state.dirty.has("temperature") && !state.busy.has("heater")) $("temperatureInput").value = L.target_temperature ?? "";
   if (!state.dirty.has("lightPattern") && !state.busy.has("light")) $("lightPatternSelect").value = L.light_pattern || "UP";
@@ -180,16 +189,28 @@ async function sendCommand(group, command, params, dirtyField) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const accepted = await response.json(); status.textContent = "等待设备执行…";
     const deadline = Date.now() + 65000;
+    let attempts = 0;
     while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve,1000));
       if (device !== state.device) return;
       const result = await api(`/api/v1/devices/${encodeURIComponent(device)}/commands/${accepted.command_id}`);
+      if (device !== state.device) return;
       if (result.status === "applied") {
-        status.textContent = "设备已执行 · 等待上报刷新实际状态";
-        if (dirtyField) { state.dirty.add(dirtyField); state.submitted.set(dirtyField,dirtyField === "temperature" ? params.value : dirtyField === "fanPower" ? params.power : params.brightness); }
-        refresh(); return;
+        status.textContent = result.control_state ? "设备已执行" : "设备已执行 · 等待上报刷新实际状态";
+        if (result.control_state && state.latest) {
+          if (dirtyField) { state.dirty.delete(dirtyField); state.submitted.delete(dirtyField); }
+          const updated = { ...state.latest, ...result.control_state,
+            control_telemetry_id:result.ack_telemetry_id, control_ack_ts:result.ack_ts,
+            heater_pct:result.control_state.heater_pwm == null ? null : result.control_state.heater_pwm / 255 * 100 };
+          state.busy.delete(group);
+          renderLatest(olderControlState(updated) ? state.latest : updated);
+        } else {
+          if (dirtyField) { state.dirty.add(dirtyField); state.submitted.set(dirtyField,params.value ?? params.power ?? params.pattern); }
+          refresh();
+        }
+        return;
       }
       if (["rejected","expired"].includes(result.status)) { status.textContent = "设备未执行：" + (result.ack_reason || (result.status === "expired" ? "命令过期" : "设备拒绝")); return; }
+      await new Promise(resolve => setTimeout(resolve, attempts++ < 5 ? 200 : 1000));
     }
     status.textContent = "等待回执超时，请检查设备连接";
   } catch (error) { status.textContent = "命令失败：" + error.message; }

@@ -66,7 +66,7 @@ IP 叶子证书**，SAN 必须含 `IP:175.24.182.190`。
 | GET | `/api/v1/devices/{id}/history?hours=&from_ts=&to_ts=&cursor=&snapshot_id=&limit=` | Basic Auth | 所有时间范围默认返回原始采样，按时间和采样 ID 升序分页；显式 `step` 参数可请求聚合 |
 | GET | `/api/v1/devices/{id}/alerts?hours=` | Basic Auth | 告警历史 |
 | POST | `/api/v1/devices/{id}/commands` | Basic Auth（由 Nginx 强制） | 创建远程控制命令 |
-| GET | `/api/v1/devices/{id}/commands/{command_id}` | Basic Auth（由 Nginx 强制） | 查询命令执行状态 |
+| GET | `/api/v1/devices/{id}/commands/{command_id}` | Basic Auth（由 Nginx 强制） | 查询命令执行状态及设备回执中的 `control_state` |
 | GET | `/api/v1/devices/{id}/export.csv?hours=&from_ts=&to_ts=` | Basic Auth | 下载所选范围内的原始温度、湿度和 CO₂ CSV |
 | GET | `/healthz` | Basic Auth | 健康检查（在 Nginx 后需密码；`127.0.0.1` 上直连不需要） |
 
@@ -74,7 +74,9 @@ IP 叶子证书**，SAN 必须含 `IP:175.24.182.190`。
 
 ### 新看板与原始历史分页
 
-看板将执行器状态与控制合并为卡片，支持电脑/手机和深浅主题。温度、湿度、CO₂ 为三个独立趋势图，共用时间范围；CO₂ 纵轴固定为 `0–100000`。远控按钮仅在 `ws_connected=true` 时可用，目标温度及亮度输入不会被自动刷新覆盖。
+看板将执行器状态与控制合并为卡片，支持电脑/手机和深浅主题。温度、湿度、CO₂ 为三个独立趋势图，共用时间范围；CO₂ 纵轴固定为 `0–100000`。远控按钮仅在 `ws_connected=true` 时可用，自动刷新会保留未提交的目标温度、照明图案和风扇控制值。
+
+固件在控制器更新输出后发送 `command_ack`，携带 `control_state`。看板收到回执后立即刷新控制卡片。温湿度、CO₂ 和历史曲线继续使用定期遥测。旧固件的回执仍可查询，卡片随下一次遥测更新。
 
 1 小时、6 小时、24 小时、7 天及自定义范围均显示原始采样，不取分钟平均；悬停/触摸查看原始点，拖动框选或使用按钮缩放时间轴。CSV 使用当前查看范围，包括缩放后的范围，时间列为 UTC。
 

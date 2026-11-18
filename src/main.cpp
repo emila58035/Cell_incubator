@@ -84,7 +84,6 @@ void setup() {
 
   heaterController.update(systemState);
   ledController.update(systemState);
-  telemetryClient.lightPatternApplied();
   fanController.update(systemState);
   displayManager.update(systemState);
 
@@ -98,6 +97,7 @@ void loop() {
   if (systemState.settingsSaveRequested) {
     settingsStorage.saveNow(systemState);
   }
+  const bool commandApplied = telemetryClient.applyPendingCommand(systemState);
 #if SENSOR_SIMULATION
   sensorSimulator.update(now, systemState);
 #else
@@ -105,7 +105,6 @@ void loop() {
   co2Sensor.update(now, systemState);
 #endif
   heaterController.update(systemState);
-  displayManager.update(systemState);
 #if CO2_PULSE_TEST
   co2PulseTest.update(millis(), systemState);
 #else
@@ -113,7 +112,6 @@ void loop() {
 #endif
   ledController.update(systemState);
   fanController.update(systemState);
-  // Appended last on purpose: the networking modules must not shift the
-  // relative timing of the control modules above.
-  telemetryClient.update(now, systemState);
+  telemetryClient.update(now, systemState, commandApplied);
+  displayManager.update(systemState);
 }

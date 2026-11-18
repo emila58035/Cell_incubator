@@ -31,7 +31,7 @@ struct TelemetrySample {
   uint8_t lightPattern;
   uint8_t flags;
   uint8_t fanPower;
-  uint8_t reserved;
+  bool valveOpen;
 };
 
 enum TelemetryFlag : uint8_t {
@@ -62,10 +62,8 @@ class TelemetryClient {
   // Creates the network task on core 0. Call once from setup().
   void begin();
 
-  // Called from the control loop (core 1) at the end of every iteration.
-  // Publishes the control snapshot and returns within microseconds.
-  void update(uint32_t now, SystemState &state);
-  void lightPatternApplied();
+  bool applyPendingCommand(SystemState &state);
+  void update(uint32_t now, const SystemState &state, bool commandApplied);
 
   // Safe to read from core 1 at any time; plain volatile reads.
   bool linkUp() const { return linkUp_; }
@@ -79,14 +77,13 @@ class TelemetryClient {
   static void websocketEvent(void *handler_args, esp_event_base_t base,
                              int32_t event_id, void *event_data);
   void taskLoop();
-  void publish(uint32_t now, SystemState &state);
+  void publish(uint32_t now, const SystemState &state);
   TelemetrySample takeSnapshot();
   TelemetryDiagnostics gatherDiagnostics() const;
   void reportOnce(uint32_t now);
   void sendTelemetry(uint32_t now);
   void sendHeartbeat(uint32_t now);
   void handleWebsocketEvent(int32_t eventId, esp_websocket_event_data_t *event);
-  void applyPendingCommand(SystemState &state);
   void sendPendingAck();
 #if SENSOR_SIMULATION
   // Development build only: build and print the payload without posting, so the
@@ -136,10 +133,6 @@ class TelemetryClient {
   PendingCommand pendingCommand_;
   bool commandPending_ = false;
   bool ackPending_ = false;
-  bool lightPatternAckWaiting_ = false;
-  bool ackApplied_ = false;
-  char ackId_[40] = {};
-  char ackReason_[48] = {};
   char lastCommandId_[40] = {};
   portMUX_TYPE commandMux_ = portMUX_INITIALIZER_UNLOCKED;
   uint32_t lastHeartbeatMs_ = 0;
