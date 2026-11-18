@@ -133,7 +133,7 @@ try:
         page.route("**/api/v1/camera/lighting", lambda route: route.fulfill(json=lighting))
         page.wait_for_function("document.getElementById('lightToggle').disabled")
         assert page.locator("#lightPatternSelect").is_disabled()
-        assert page.locator("#lightState").inner_text() == "DPC 拍摄占用"
+        assert page.locator("#lightState").inner_text() == "拍照占用"
         assert page.locator("#heaterToggle").is_enabled()
         lighting["locked"] = False
         page.wait_for_function("!document.getElementById('lightToggle').disabled")

@@ -38,7 +38,9 @@ void formatCo2(char *buffer, size_t size, const SystemState &state) {
 
 void formatLight(char *buffer, size_t size, const SystemState &state) {
   if (state.captureLightActive()) {
-    snprintf(buffer, size, "DPC %s", lightPatternName(state.effectiveLightPattern()));
+    snprintf(buffer, size, "%s %s",
+             state.effectiveLightPattern() == LightPattern::Full ? "CAP" : "DPC",
+             lightPatternName(state.effectiveLightPattern()));
   } else if (state.lightEnabled) {
     snprintf(buffer, size, "%s", lightPatternName(state.lightPattern));
   } else {

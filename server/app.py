@@ -935,12 +935,12 @@ def lighting_status() -> dict[str, Any]:
     run_id = ws_light_runs.get(device_id)
     return {"device_id": device_id, "online": online,
             "supported": online and ws_capture_light.get(device_id) is websocket,
-            "run_id": run_id, "locked": bool(run_id or camera_api.dpc_run_id)}
+            "run_id": run_id, "locked": bool(run_id or camera_api.lighting_run_id)}
 
 
 def light_reserved(device_id: str) -> bool:
     return bool(ws_light_runs.get(device_id) or (
-        camera_api.dpc_run_id is not None and lighting_status()["device_id"] == device_id
+        camera_api.lighting_run_id is not None and lighting_status()["device_id"] == device_id
     ))
 
 

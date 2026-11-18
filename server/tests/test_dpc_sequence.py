@@ -84,6 +84,10 @@ async def run(base: str) -> None:
         await heartbeat(camera, False)
         assert (await request(f"/runs/{ordinary['run_id']}"))["completed_count"] == 1
 
+        offline = await request("/runs", {"mode": "ordinary", "full_light": True}, "POST", 201)
+        await no_message(camera)
+        assert (await request(f"/runs/{offline['run_id']}"))["reason"] == "lighting_offline"
+
         async with websockets.connect(websocket_base + "/api/v1/device-stream",
                                       additional_headers={"Authorization": f"Bearer {DEVICE_TOKEN}"}) as esp:
             await receive(esp, "connected")
@@ -139,6 +143,33 @@ async def run(base: str) -> None:
                     await asyncio.sleep(0.05)
                 raise AssertionError(result)
 
+            async def complete_full(run_id, source, fail=False):
+                begin = await receive(esp, "command")
+                assert begin["command"] == "capture_light"
+                assert (begin["params"]["action"], begin["params"]["pattern"]) == ("begin", "FULL")
+                assert begin["params"]["run_id"] == run_id
+                await no_message(camera)
+                assert await asyncio.to_thread(request_light, base) == 409
+                await ack(begin, run_id, "FULL")
+                frame = await receive(camera, "capture")
+                if fail:
+                    await camera.send(json.dumps({"type": "capture_status", "task_id": frame["task_id"],
+                                                  "status": "failed", "reason": "driver_failure"}))
+                    await receive(camera, "capture_status_ack")
+                else:
+                    await upload(camera, frame["task_id"])
+                await heartbeat(camera, False)
+                end = await receive(esp, "command")
+                assert end["params"]["action"] == "end" and end["params"]["run_id"] == run_id
+                assert (await request(f"/runs/{run_id}"))["status"] == "running"
+                await ack(end, None, None)
+                result = await wait_result(run_id)
+                assert result["mode"] == "ordinary" and result["source"] == source
+                assert [step["pattern"] for step in result["steps"]] == ["FULL"]
+                assert result["status"] == ("failed" if fail else "completed"), result
+                assert result["completed_count"] == (0 if fail else 1)
+                assert not (await request("/lighting"))["locked"]
+
             ordinary = await request("/runs", {"mode": "ordinary"}, "POST", 201)
             frame = await receive(camera, "capture")
             await no_message(esp)
@@ -149,6 +180,15 @@ async def run(base: str) -> None:
             await upload(camera, frame["task_id"])
             await heartbeat(camera, False)
             assert (await wait_result(ordinary["run_id"]))["status"] == "completed"
+
+            full = await request("/runs", {"mode": "ordinary", "full_light": True}, "POST", 201)
+            await complete_full(full["run_id"], "manual", fail=True)
+            assert (await request("/schedule"))["full_light"] is False
+            await request("/schedule", {"enabled": True, "interval_s": 600, "full_light": True}, "PUT")
+            full = (await request("/status"))["current_run"]
+            await complete_full(full["run_id"], "scheduled")
+            await request("/schedule", {"enabled": False, "interval_s": 600}, "PUT")
+            assert (await request("/schedule"))["full_light"] is True
 
             manual = await request("/dpc", {}, "POST")
             result = await complete_dpc(manual["sequence_id"], "manual")
@@ -230,7 +270,8 @@ def main() -> None:
         database = root / "data.db"
         with closing(sqlite3.connect(database)) as conn:
             schema = (SERVER_DIR / "schema.sql").read_text(encoding="utf-8")
-            schema = schema.replace(",\n  run_id TEXT\n", "\n").replace(",\n  mode TEXT NOT NULL DEFAULT 'ordinary'\n", "\n")
+            schema = schema.replace(",\n  run_id TEXT\n", "\n")
+            schema = schema.replace(",\n  mode TEXT NOT NULL DEFAULT 'ordinary',\n  full_light INTEGER NOT NULL DEFAULT 0\n", "\n")
             conn.executescript(schema)
             with conn:
                 conn.execute("INSERT INTO dpc_sequences VALUES ('legacy-dpc','completed',1,2,NULL)")

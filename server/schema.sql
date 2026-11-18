@@ -129,7 +129,8 @@ CREATE TABLE IF NOT EXISTS camera_schedule (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
   enabled    INTEGER NOT NULL DEFAULT 0,
   interval_s INTEGER NOT NULL DEFAULT 600 CHECK (interval_s >= 1),
-  mode TEXT NOT NULL DEFAULT 'ordinary'
+  mode TEXT NOT NULL DEFAULT 'ordinary',
+  full_light INTEGER NOT NULL DEFAULT 0
 );
 
 INSERT OR IGNORE INTO camera_schedule (id, enabled, interval_s) VALUES (1, 0, 600);

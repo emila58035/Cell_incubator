@@ -103,7 +103,7 @@ function pill(id, active, on, off) {
 }
 function renderLightState(L) {
   pill("lightState",L.light,"已开启","已关闭");
-  if (L.capture_light_locked) pill("lightState",true,"DPC 拍摄占用","");
+  if (L.capture_light_locked) pill("lightState",true,"拍照占用","");
 }
 function updateControls() {
   for (const group of ["heater","light","fan","valve"]) {
@@ -191,7 +191,7 @@ async function sendCommand(group, command, params, dirtyField) {
   state.busy.add(group); updateControls(); const status = $(group + "Status"); status.textContent = "发送中…";
   try {
     const response = await fetch(`/api/v1/devices/${encodeURIComponent(device)}/commands`, { method:"POST", headers:{ "Content-Type":"application/json", "X-Requested-With":"dashboard" }, body:JSON.stringify({ command,params }) });
-    if (response.status === 409 && group === "light") throw new Error("DPC 拍摄期间照明已锁定");
+    if (response.status === 409 && group === "light") throw new Error("拍摄期间照明已锁定");
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const accepted = await response.json(); status.textContent = "等待设备执行…";
     const deadline = Date.now() + 65000;
