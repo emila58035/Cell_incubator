@@ -1,28 +1,28 @@
 # 相机端工具
 
-已实现 USB 单张采集模块、树莓派通信客户端、配置模板、systemd 部署材料和开发模拟器；公网实机联调尚未完成。模拟器将指定的测试图片当作一次拍摄结果上传，控制台明确标记 `SIMULATOR`。
+Windows 采集机默认使用 TUCam SDK，树莓派默认使用系统 OpenCV。两者通过同一个客户端接收拍照指令并上传图片。模拟器将测试图片作为拍摄结果上传，控制台标记 `SIMULATOR`。
 
-## 树莓派通信客户端
+## Windows 采集机通信客户端
 
-`client.py` 兼容 Python 3.7，通过 `websockets==11.0.3` 接收指令，通过标准库 `urllib` 上传 JPEG。使用已配置的系统 OpenCV 虚拟环境，在相机程序目录执行：
+`client.py` 只用 asyncio、`websockets==11.0.3` 和标准库 `urllib`，不依赖 OpenCV。在 Windows 采集机上用**64 位** Python 3.10+ 运行，并在相机程序目录执行：
 
-```bash
-~/incubator/.venv-camera/bin/python -m pip install -r requirements-pi.txt
-read -r -s -p '相机 Token: ' INCUBATOR_CAMERA_TOKEN
-export INCUBATOR_CAMERA_TOKEN
-~/incubator/.venv-camera/bin/python client.py \
-  --server https://175.24.182.190 \
-  --ca "$HOME/incubator-ca.pem" \
-  --temp-dir "$HOME/incubator/camera-tmp"
+```powershell
+py -3.11 -m pip install -r requirements-pi.txt
+$env:INCUBATOR_CAMERA_TOKEN = '<相机 Token>'
+$env:INCUBATOR_CAMERA_SERVER = 'https://175.24.182.190'
+$env:INCUBATOR_CAMERA_CA = 'C:\incubator-camera\incubator-ca.pem'
+$env:INCUBATOR_CAMERA_TEMP_DIR = 'C:\incubator-camera\tmp'
+$env:TUCAM_DLL = 'C:\TUCam\runtime\x64\TUCam.dll'
+py -3.11 client.py
 ```
 
-运行需同时复制 `client.py` 和 `usb_capture.py`。Token 应对应服务器 `camera-001`；服务器相机模块、相机设备配置和 Nginx 通道准备完毕后才能进行真实接入。2026-10-19 用户已确认服务器尚未部署相机功能，当前不能据此命令认定公网拍照可用。前台可用 Ctrl+C 停止。
+运行需同时存在 `client.py`、`usb_capture.py` 和厂商绑定副本 `tucam_sdk.py`。Token 应对应服务器 `camera-001`；服务器相机模块、相机设备配置和 Nginx 通道准备完毕后才能进行真实接入。2026-10-19 用户已确认服务器尚未部署相机功能，当前不能据此命令认定公网拍照可用。前台可用 Ctrl+C 停止。
 
 客户端收到 `connected` 后发送 `hello` 并等待确认，每 10 秒发送真实忙状态。收到拍照指令后分别等待 `capturing` 和 `uploading` 确认，再执行采集和单次上传；成功由服务器保存后决定，客户端不发送 `completed`。忙时拒绝新指令，不排队。
 
 上传在后台线程中执行，不阻塞控制消息；普通断线每隔 5 秒重连。旧任务不借新连接继续发送状态或开始上传；已经发出的 HTTP 请求等待实际结束，本地仍保持忙状态，不重新上传。停止程序时同样等待已发出的上传结束，再清理文件。上传网络超时为 60 秒，并非整个任务的严格总时限。
 
-临时目录应只用于本程序。启动只清理其中 `capture-*.jpg` 遗留文件；每次任务使用随机临时文件名，成功或失败后均删除。不要同时运行两个客户端或预览程序占用摄像头。
+临时目录应只用于本程序。启动只清理其中 `capture-*.jpg` 遗留文件；每次任务使用随机临时文件名，成功或失败后均删除。不要同时运行两个客户端或厂商预览程序占用相机。
 
 配置也可通过环境变量传入，命令行参数优先：
 
@@ -31,116 +31,61 @@ export INCUBATOR_CAMERA_TOKEN
 | `INCUBATOR_CAMERA_SERVER` | 服务器 HTTP(S) 根地址，必填 |
 | `INCUBATOR_CAMERA_TOKEN` | 相机设备 Token，必填 |
 | `INCUBATOR_CAMERA_CA` | HTTPS/WSS CA 文件，未设置时使用系统信任库 |
-| `INCUBATOR_CAMERA_DEVICE` | OpenCV 设备索引，默认 `0` |
-| `INCUBATOR_CAMERA_TEMP_DIR` | 专用临时目录，默认 `/var/lib/incubator-camera/tmp` |
+| `INCUBATOR_CAMERA_DEVICE` | TUCam 相机索引，默认 `0` |
+| `INCUBATOR_CAMERA_TEMP_DIR` | 专用临时目录，默认 `%LOCALAPPDATA%\incubator-camera\tmp`（无该变量时用用户主目录下 `incubator-camera\tmp`），不存在会自动创建 |
+| `INCUBATOR_CAMERA_BACKEND` | 可选采集方式，`tucam` 或 `opencv`。Windows 默认 `tucam`，树莓派默认 `opencv` |
+| `TUCAM_DLL` | 厂商 `TUCam.dll` 的路径，未设置时按系统 DLL 搜索路径查找 |
 
-客户端本机测试需启动现有服务器代码，应使用独立的 Python 3.10+ 环境；这不改变树莓派客户端的 Python 3.7 要求。安装 `fastapi`、`uvicorn` 和锁定的相机通信依赖，避免影响使用现代 websockets 的模拟器测试。在仓库根目录运行：
+客户端本机测试需启动现有服务器代码，应使用独立的 Python 3.10+ 环境。安装 `fastapi`、`uvicorn` 和锁定的相机通信依赖，避免影响使用现代 websockets 的模拟器测试。在仓库根目录运行：
 
-```bash
+```powershell
 python -m pip install fastapi uvicorn -r camera/requirements-pi.txt
 python -m unittest discover -s camera/tests -p 'test_*.py' -v
 ```
 
-测试启动临时 FastAPI 后端与本机 HTTP/WebSocket 对端，验证拍照上传和原图下载、失败原因、忙时拒绝、心跳、状态确认、超时、重连与停止清理；OpenCV 使用替身，无需真实设备。实机 Python 3.7 与 USB 摄像头的正式客户端闭环仍待验证。
+测试启动临时 FastAPI 后端与本机 HTTP/WebSocket 对端，验证拍照上传和原图下载、失败原因、忙时拒绝、心跳、状态确认、超时、重连与停止清理；TUCam SDK 使用替身，无需真实设备。Windows 采集机与 MIChrome-20 的正式客户端闭环仍待验证。
 
-## 树莓派安装与自启动
+## Windows 采集机部署
 
-以下命令在树莓派的 Bash / SSH 中以已确认的 `pi` 用户执行，适用于当前 Buster、Python 3.7.3 和系统 OpenCV 3.2.0。先把仓库 `camera/` 目录的文件及 `deploy/` 子目录复制到树莓派 `~/incubator/camera/`，保留目录结构。已有 CA 公钥文件位于 `~/incubator-ca.pem`。
+采集机需要：64 位 Python 3.10+、一个只装 `websockets` 的独立虚拟环境、`client.py`、`usb_capture.py`、`tucam_sdk.py`，以及厂商 SDK 的 `runtime/x64` 目录（`TUCam.dll` 及其依赖 DLL；缺少 `msvcp120.dll`/`msvcr120.dll` 时先装 SDK 自带的 `redist/vcredist_2013_x64.exe`）。SDK 包内不含相机驱动（无 `.inf`/`.sys`），驱动需另行安装；插上相机后设备管理器能列出鑫图设备是前提。
 
-按目前服务器实测，相机模块和 Nginx 相机通道尚未部署；`camera-001` Token 也需要在服务器端确认配置。下面先准备树莓派安装文件，待服务器就绪后进行前台拍照上传验证，验证通过再启用自启动。
+采集机若不是专用机器，必须用虚拟环境，不要往全局 Python 装包：
 
-### 1. 安装程序与依赖
-
-```bash
-cd ~/incubator/camera
-sudo install -d -o pi -g pi /opt/incubator-camera
-sudo install -d /etc/incubator-camera
-sudo install -d -o pi -g pi /var/lib/incubator-camera/tmp
-install -m 0644 client.py usb_capture.py requirements-pi.txt /opt/incubator-camera/
-python3 -m venv --system-site-packages /opt/incubator-camera/venv
-/opt/incubator-camera/venv/bin/python -m pip install -r /opt/incubator-camera/requirements-pi.txt
-/opt/incubator-camera/venv/bin/python -c "import cv2, websockets; print('OpenCV:', cv2.__version__, 'websockets:', websockets.__version__)"
+```powershell
+# 以管理员 PowerShell 打开采集机，把 SDK 运行时放到固定位置
+Copy-Item -Recurse 'TUCam_SDK\runtime\x64' 'C:\TUCam\' -Force
+# 程序文件与虚拟环境
+New-Item -ItemType Directory -Force 'C:\incubator-camera' | Out-Null
+Copy-Item camera\client.py, camera\usb_capture.py, camera\tucam_sdk.py 'C:\incubator-camera\'
+py -3.11 -m venv C:\incubator-camera\.venv
+C:\incubator-camera\.venv\Scripts\python.exe -c "import struct, sys; print(sys.version, struct.calcsize('P') * 8)"
+C:\incubator-camera\.venv\Scripts\python.exe -m pip install -r camera\requirements-pi.txt
 ```
 
-预期导入 OpenCV `3.2.0` 和 websockets `11.0.3`。已有 `~/incubator/.venv-camera` 可继续用于开发试拍；服务使用上面单独创建的固定路径。无需重新安装或编译 OpenCV，也不要求升级系统或全局 Python 依赖。若任一步报错，保留报错并停止后续安装步骤。
+上面那句必须打印 `64`；32 位解释器加载 `TUCam.dll` 会失败。
 
-### 2. 安装配置和 CA
+先把 `camera.env.example` 里的值写成系统环境变量（或在上面的同一个 PowerShell 会话里 `$env:` 设置），CA 文件放在 `C:\incubator-camera\incubator-ca.pem`。然后前台验证一次：
 
-首次安装执行以下命令；更新程序时不要重复覆盖已填写的配置：
-
-```bash
-cd ~/incubator/camera
-sudo install -o pi -g pi -m 0600 camera.env.example /etc/incubator-camera/camera.env
-sudo install -m 0644 "$HOME/incubator-ca.pem" /etc/incubator-camera/incubator-ca.pem
-nano /etc/incubator-camera/camera.env
+```powershell
+cd C:\incubator-camera
+.\.venv\Scripts\python.exe -u client.py --server https://175.24.182.190
 ```
 
-将 `REPLACE_WITH_CAMERA_001_TOKEN` 替换为服务器给 `camera-001` 配置的相同 Token，保留现有 ESP32 的 Token。其余配置沿用模板即可；使用绝对路径，不写 `$HOME` 或 shell 命令。配置模板只包含本客户端已支持的五个变量。
+看到 `connected device=camera-001` 后，在网站点击手动拍照。确认任务完成、照片可查看和下载、`%LOCALAPPDATA%\incubator-camera\tmp\` 中照片已清理。仅显示重连日志或 TLS 可连接不算拍照闭环验证通过。通过后 Ctrl+C 退出。
 
-### 3. 前台验证
+开机自启动可用「任务计划程序」创建：触发器「登录时」（需要无人登录时运行则选「计算机启动时」并勾选「不管用户是否登录都要运行」），操作指向 `C:\incubator-camera\.venv\Scripts\python.exe`，参数 `-u C:\incubator-camera\client.py`，起始位置 `C:\incubator-camera`，并在任务的环境里保证上面几个变量已设置。旧树莓派方案用的 `deploy/incubator-camera.service` 已不适用于采集机。
 
-确保没有预览程序或其他客户端占用相机。服务器部署就绪后，在同一个 Bash 会话中执行：
+## Windows 采集机单张采集
 
-```bash
-set -a
-. /etc/incubator-camera/camera.env
-set +a
-/opt/incubator-camera/venv/bin/python -u /opt/incubator-camera/client.py
+`usb_capture.py` 通过 `tucam_sdk.py`（厂商 `TUCam.py` 的副本，仅把 DLL 加载改成可配置）调用 TUCam SDK，需要**64 位** Python；32 位解释器加载 DLL 会失败。默认相机索引 `0`，关闭自动曝光并把曝光固定为 100 ms，采集前丢弃约 2 秒的预热帧，再存成 JPEG。在文件所在目录执行：
+
+```powershell
+.\.venv\Scripts\python.exe usb_capture.py --output C:\Temp\incubator-tucam-test.jpg
 ```
 
-看到 `connected device=camera-001` 后，在网站点击手动拍照。确认任务完成、照片可查看和下载、`/var/lib/incubator-camera/tmp/` 中照片已清理。仅显示重连日志或 TLS 可连接不算拍照闭环验证通过。通过后按 Ctrl+C 退出，等进程结束，再启动后台服务。
+成功返回 `captured_at`（读取照片帧时的 Unix 时间），退出码为 `0`，图片保留供检查。输出文件必须是尚不存在的 `.jpg` 路径；重复测试前可改用新的文件名。SDK 会自己在保存路径后追加扩展名，所以传给它的只有基名，最终文件就是 `--output` 指定的那个 `.jpg`。该命令只拍照，不连接服务器。
 
-### 4. 启用 systemd
-
-```bash
-cd ~/incubator/camera
-sudo install -m 0644 deploy/incubator-camera.service /etc/systemd/system/incubator-camera.service
-sudo systemd-analyze verify /etc/systemd/system/incubator-camera.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now incubator-camera
-systemctl status incubator-camera --no-pager
-journalctl -u incubator-camera -n 50 --no-pager
-```
-
-服务以 `pi` 用户运行并使用 `video` 组，开机启动、异常退出后 5 秒重启。Wi-Fi 暂时不可用时由客户端每 5 秒重连；`active` 仅表示进程运行，仍需通过连接日志和网页拍照确认可用。
-
-停止服务时先给主进程发送 SIGTERM，让它终止采集或等待已发出的上传结束并清理照片。等待最多 120 秒后 systemd 会强制结束剩余进程；若因此遗留临时照片，下次启动时清理，不补传。
-
-### 5. 日志、停止与更新
-
-```bash
-# 持续查看日志，Ctrl+C 只退出日志查看
-journalctl -u incubator-camera -f
-# 暂停服务；停用开机启动则使用 disable --now
-sudo systemctl stop incubator-camera
-```
-
-更新时先停止服务并等命令结束，把新版本相机目录复制到 `~/incubator/camera/`，再执行：
-
-```bash
-cd ~/incubator/camera
-install -m 0644 client.py usb_capture.py requirements-pi.txt /opt/incubator-camera/
-/opt/incubator-camera/venv/bin/python -m pip install -r /opt/incubator-camera/requirements-pi.txt
-sudo install -m 0644 deploy/incubator-camera.service /etc/systemd/system/incubator-camera.service
-sudo systemd-analyze verify /etc/systemd/system/incubator-camera.service
-sudo systemctl daemon-reload
-sudo systemctl start incubator-camera
-journalctl -u incubator-camera -n 50 --no-pager
-```
-
-更新保留 `/etc/incubator-camera/camera.env` 和 CA。树莓派与服务器分别更新。要再次前台试跑，先停止后台服务；确认前台进程结束后再启动服务。开机自启动、异常重启和 Wi-Fi 恢复仍需在树莓派实测，本机配置检查不能代替这些验收。
-
-## 树莓派 USB 单张采集
-
-`usb_capture.py` 使用已有 OpenCV，兼容 Python 3.7，不需要桌面窗口。默认设备索引为 `0`，沿用摄像头默认分辨率及曝光。将该文件复制到树莓派后，在文件所在目录执行：
-
-```bash
-~/incubator/.venv-camera/bin/python usb_capture.py --output /tmp/incubator-usb-test.jpg
-```
-
-成功返回 `captured_at`（读取照片帧时的 Unix 时间），退出码为 `0`，图片保留供检查。输出文件必须是尚不存在的 `.jpg` 或 `.jpeg`；重复测试前可改用新的文件名。该命令只拍照，不连接服务器。
-
-父进程默认在 30 秒后终止卡住的采集子进程，等待其退出并删除残留文件；可用 `--timeout` 调整。正常路径在成功、读取失败、编码失败时均释放摄像头；强制终止时由操作系统关闭子进程的设备句柄。
+父进程默认在 30 秒后终止卡住的采集子进程，等待其退出并删除残留文件；可用 `--timeout` 调整。正常路径在成功、读取失败、写盘失败时均按 `Buf_AbortWait`→`Cap_Stop`→`Buf_Release`→`Dev_Close`→`Api_Uninit` 顺序释放；强制终止时由操作系统关闭子进程的设备句柄。
 
 后续客户端可调用 `await capture_photo(output, device=0, timeout=30)` 获得拍摄时间。成功照片由调用者在上传结束后删除；采集失败或取消时由模块删除残留文件。采集不阻塞客户端事件循环。
 
@@ -150,7 +95,15 @@ journalctl -u incubator-camera -n 50 --no-pager
 python -m unittest discover -s camera/tests -p test_usb_capture.py -v
 ```
 
-测试用替身 OpenCV 验证独立子进程、失败清理、超时、取消和事件循环响应性，不代表实际 USB 驱动已验收。用户此前已在树莓派验证无窗口 JPEG 拍照；本模块仍需复制到实机验证。
+测试用替身 SDK 验证独立子进程、失败清理、超时、取消和事件循环响应性。TUCam SDK 采集需要 x86-64 Windows，树莓派使用下面的 OpenCV 方式。
+
+## 树莓派 OpenCV 采集
+
+客户端兼容 Python 3.7。把 `client.py`、`usb_capture.py` 和 `requirements-pi.txt` 放到 `/opt/incubator-camera/`，使用 `python3 -m venv --system-site-packages /opt/incubator-camera/venv` 让虚拟环境复用系统 OpenCV，再用该环境安装 `requirements-pi.txt`。
+
+单张试拍使用 `/opt/incubator-camera/venv/bin/python /opt/incubator-camera/usb_capture.py --output /tmp/incubator-usb-test.jpg`。默认相机索引为 `0`，沿用相机曝光，预热约 2 秒后保存 `.jpg` 或 `.jpeg`。
+
+将配置模板复制到 `/etc/incubator-camera/camera.env`，填写对应 Token，并放置 CA 公钥证书。程序目录和 `/var/lib/incubator-camera/tmp` 归运行服务的 `pi` 用户所有。前台拍照上传验证通过后，可安装 `deploy/incubator-camera.service` 到 `/etc/systemd/system/`，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable --now incubator-camera`。
 
 ## 本地验证
 
@@ -175,4 +128,4 @@ python camera/simulator.py --server http://127.0.0.1:8000 --image C:/path/to/tes
 
 模拟器先发送 `hello`，随后每 10 秒报告心跳及忙状态；接收 `capture` 后依次报告 `capturing` 和 `uploading`，复制测试图片到临时目录并上传。无论上传成功或失败，都删除该临时副本，不修改原测试图片，不重试上传。模拟器断线后退出，不自行重新执行旧任务。
 
-systemd 部署文件已提供；服务器相机通道部署与公网实机联调在后续开发项中完成。
+服务器相机通道部署与采集机实机联调在后续开发项中完成。

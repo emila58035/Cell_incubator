@@ -1,2 +1,2 @@
-# OpenCV is provided by the existing system installation, not pip.
+# OpenCV for Raspberry Pi is provided by the system installation, not pip.
 websockets==11.0.3

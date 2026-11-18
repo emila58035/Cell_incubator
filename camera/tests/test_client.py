@@ -3,11 +3,14 @@
 import asyncio
 from contextlib import asynccontextmanager, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import sqlite3
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -22,39 +25,24 @@ from websockets.legacy.server import serve
 
 CAMERA_DIR = Path(__file__).resolve().parents[1]
 SERVER_DIR = CAMERA_DIR.parent / "server"
+FAKE_TUCAM_SOURCE = Path(__file__).resolve().parent / "fake_tucam.py"
 sys.path.insert(0, str(CAMERA_DIR))
+import client
 from client import CameraClient
 
 TOKEN = "test-camera-token"
 JPEG = b"\xff\xd8\xfftest image bytes"
-FAKE_CV2 = '''
-import os
-from pathlib import Path
-import time
 
-class VideoCapture:
-    def __init__(self, device):
-        with open(os.environ["CAMERA_TEST_LOG"], "a") as log:
-            log.write("open\\n")
-    def isOpened(self):
-        return os.environ.get("CAMERA_TEST_MODE") != "open_failed"
-    def read(self):
-        gate = os.environ.get("CAMERA_TEST_GATE")
-        if gate:
-            while not Path(gate).exists():
-                time.sleep(0.01)
-        time.sleep(0.15)
-        return True, object()
-    def release(self):
-        pass
 
-def imwrite(filename, frame):
-    data = bytes.fromhex("ffd8ff") + b"test image bytes"
-    if os.environ.get("CAMERA_TEST_MODE") == "bad_image":
-        data = b"invalid JPEG"
-    Path(filename).write_bytes(data)
-    return True
-'''
+def load_worker(root):
+    """Load a worker copy that sits next to the fake SDK it imports."""
+    shutil.copy(CAMERA_DIR / "usb_capture.py", root / "usb_capture.py")
+    shutil.copy(FAKE_TUCAM_SOURCE, root / "tucam_sdk.py")
+    spec = importlib.util.spec_from_file_location("usb_capture", root / "usb_capture.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["usb_capture"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 async def wait_for(predicate, timeout=8):
@@ -76,13 +64,23 @@ class ClientTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.images = self.root / "camera-tmp"
         self.log = self.root / "camera.log"
-        (self.root / "cv2.py").write_text(FAKE_CV2, encoding="utf-8")
+        self.worker = load_worker(self.root)
+        self.addCleanup(sys.modules.pop, "usb_capture", None)
+        for name in ("capture_photo", "CaptureError"):
+            patcher = patch.object(client, name, getattr(self.worker, name))
+            patcher.start()
+            self.addCleanup(patcher.stop)
         env = patch.dict(os.environ, {
-            "PYTHONPATH": str(self.root), "CAMERA_TEST_LOG": str(self.log),
+            "INCUBATOR_CAMERA_BACKEND": "tucam",
+            "CAMERA_TEST_LOG": str(self.log),
             "CAMERA_TEST_MODE": "success", "CAMERA_TEST_GATE": "",
         })
         env.start()
         self.addCleanup(env.stop)
+
+    def opens(self):
+        return [line for line in self.log.read_text().splitlines()
+                if line.startswith("open")]
 
     @asynccontextmanager
     async def backend(self):
@@ -170,6 +168,13 @@ class ClientTests(unittest.TestCase):
     def camera(self, base=None):
         return CameraClient(base or self.base, TOKEN, self.images)
 
+    def test_tls_context_keeps_verification_without_strict_mode(self):
+        with patch.object(sys, "platform", "win32"):
+            camera = CameraClient("http://127.0.0.1:1", TOKEN, self.images)
+        self.assertFalse(camera.ssl_context.verify_flags & ssl.VERIFY_X509_STRICT)
+        self.assertEqual(camera.ssl_context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(camera.ssl_context.check_hostname)
+
     def test_full_capture_download_busy_rejection_and_startup_cleanup(self):
         async def run():
             self.images.mkdir()
@@ -193,7 +198,7 @@ class ClientTests(unittest.TestCase):
                     self.assertLess(abs(photo["captured_at"] - time.time()), 10)
                     self.assertFalse(list(self.images.glob("capture-*.jpg")))
                     self.assertEqual(unrelated.read_bytes(), b"keep")
-                    self.assertEqual(self.log.read_text().splitlines(), ["open"])
+                    self.assertEqual(self.opens(), ["open:0"])
         asyncio.run(run())
 
     def test_capture_and_upload_failure_have_reasons_cleanup_and_no_retry(self):
@@ -202,7 +207,7 @@ class ClientTests(unittest.TestCase):
                 camera = self.camera()
                 async with self.running(camera):
                     await wait_for(self.ready)
-                    for mode, reason in (("open_failed", "cannot open USB camera"),
+                    for mode, reason in (("open_failed", "cannot open TUCam camera"),
                                          ("bad_image", "image header does not match content type")):
                         os.environ["CAMERA_TEST_MODE"] = mode
                         task_id = await self.start_capture()
@@ -211,7 +216,7 @@ class ClientTests(unittest.TestCase):
                         await wait_for(self.ready)
                         self.assertFalse(list(self.images.iterdir()))
                     await asyncio.sleep(0.2)
-                    self.assertEqual(self.log.read_text().splitlines(), ["open", "open"])
+                    self.assertEqual(self.opens(), ["open:0", "open:0"])
                     self.assertEqual((await self.state("/photos"))["total"], 0)
         asyncio.run(run())
 
@@ -241,7 +246,7 @@ class ClientTests(unittest.TestCase):
                     new_id = await self.start_capture()
                     await self.terminal(new_id, "completed")
                     await wait_for(self.ready)
-                    self.assertEqual(self.log.read_text().splitlines(), ["open", "open"])
+                    self.assertEqual(self.opens(), ["open:0", "open:0"])
         asyncio.run(run())
 
     @asynccontextmanager
@@ -435,7 +440,7 @@ class ClientTests(unittest.TestCase):
                         gate.touch()
                         await wait_for(lambda: bool(uploads) and not camera.busy)
                         self.assertEqual(uploads, ["first"])
-                        self.assertEqual(self.log.read_text().splitlines(), ["open"])
+                        self.assertEqual(self.opens(), ["open:0"])
         asyncio.run(run())
 
     def test_final_status_send_still_rejects_an_overlapping_command(self):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""USB camera command client for Raspberry Pi / Python 3.7."""
+"""Camera command client for Windows and Raspberry Pi capture machines."""
 
 import argparse
 import asyncio
@@ -24,6 +24,11 @@ from usb_capture import CaptureError, capture_photo
 
 LOG = logging.getLogger("incubator-camera")
 
+DEFAULT_TEMP_DIR = (
+    Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "incubator-camera" / "tmp"
+    if sys.platform == "win32" else Path("/var/lib/incubator-camera/tmp")
+)
+
 
 class SessionLost(RuntimeError):
     pass
@@ -44,6 +49,11 @@ class CameraClient:
             "/api/v1/camera-stream", "", "",
         ))
         self.ssl_context = ssl.create_default_context(cafile=ca_file)
+        # Newer CPython turns on OpenSSL strict mode, which rejects a CA that
+        # omits the keyUsage extension; the project's self-signed CA has none.
+        # Chain, expiry and hostname checks stay enabled.
+        if sys.platform == "win32":
+            self.ssl_context.verify_flags &= ~ssl.VERIFY_X509_STRICT
         self.token = token
         self.temp_dir = Path(temp_dir)
         self.device = device
@@ -242,7 +252,7 @@ def main():
     parser.add_argument("--ca", default=os.environ.get("INCUBATOR_CAMERA_CA"))
     parser.add_argument("--device", type=int, default=os.environ.get("INCUBATOR_CAMERA_DEVICE", "0"))
     parser.add_argument("--temp-dir", type=Path, default=os.environ.get(
-        "INCUBATOR_CAMERA_TEMP_DIR", "/var/lib/incubator-camera/tmp",
+        "INCUBATOR_CAMERA_TEMP_DIR", DEFAULT_TEMP_DIR,
     ))
     args = parser.parse_args()
     token = os.environ.get("INCUBATOR_CAMERA_TOKEN")
