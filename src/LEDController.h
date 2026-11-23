@@ -12,6 +12,6 @@ class LEDController {
 
  private:
   Adafruit_NeoPixel strip_{256, Config::LightDataPin, NEO_GRB + NEO_KHZ800};
-  bool enabled_ = false;
+  uint8_t brightness_ = 0;
   LightPattern pattern_ = LightPattern::Up;
 };

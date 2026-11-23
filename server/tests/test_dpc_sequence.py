@@ -93,18 +93,26 @@ async def run(base: str) -> None:
             await receive(esp, "connected")
             await esp.send(json.dumps({"type": "hello", "capture_light": True}))
             await receive(esp, "hello_ack")
-            normal_light = {"light": False, "light_pct": 0, "light_pattern": "FULL"}
+            assert not (await request("/lighting"))["white_supported"]
+            assert await asyncio.to_thread(request_light, base, brightness=40) == 409
+            await esp.send(json.dumps({"type": "hello", "capture_light": True, "light_controls_v2": True}))
+            await receive(esp, "hello_ack")
+            assert (await request("/lighting"))["white_supported"]
+            normal_light = {"light": False, "light_pct": 0, "light_pattern": "FULL", "light_set_pct": 40}
 
-            async def ack(command, run_id, pattern):
+            async def ack(command, run_id, pattern, brightness=40):
                 state = {"target_temperature": 37, "heater_on": True, "heater_pwm": 0,
                          "fan": False, "fan_pct": 0, "valve_enabled": True, "valve": False}
-                light = normal_light if run_id is None else {"light": True, "light_pct": 100, "light_pattern": pattern}
+                light = normal_light if run_id is None else {**normal_light, "light": True, "light_pct": brightness, "light_pattern": pattern}
                 await esp.send(json.dumps({"type": "command_ack", "command_id": command["command_id"],
                                            "status": "applied",
                                            "control_state": {**state, **light, "capture_light_run_id": run_id}}))
 
-            async def complete_dpc(run_id, source):
-                for step, pattern in enumerate(("UP", "DOWN", "LEFT", "RIGHT")):
+            async def complete_dpc(run_id, source, color="green"):
+                patterns = ["UP", "DOWN", "LEFT", "RIGHT"]
+                if color == "white":
+                    patterns = ["WHITE_" + pattern for pattern in patterns]
+                for step, pattern in enumerate(patterns):
                     command = await receive(esp, "command")
                     assert command["command"] == "capture_light"
                     params = command["params"]
@@ -119,6 +127,7 @@ async def run(base: str) -> None:
                         assert (await request("/runs", {"mode": "ordinary"}, "POST", 409))["detail"]["reason"] == "camera_busy"
                         rejected = await asyncio.to_thread(request_light, base)
                         assert rejected == 409
+                        assert await asyncio.to_thread(request_light, base, brightness=60) == 409
                     await ack(command, run_id, pattern)
                     frame = await receive(camera, "capture")
                     await upload(camera, frame["task_id"])
@@ -130,7 +139,8 @@ async def run(base: str) -> None:
                 await ack(end, None, None)
                 result = await wait_result(run_id)
                 assert result["status"] == "completed" and result["source"] == source, result
-                assert [step["pattern"] for step in result["steps"]] == ["UP", "DOWN", "LEFT", "RIGHT"]
+                assert result["dpc_color"] == color
+                assert [step["pattern"] for step in result["steps"]] == patterns
                 assert result["completed_count"] == 4
                 assert not (await request("/lighting"))["locked"]
                 return result
@@ -202,11 +212,18 @@ async def run(base: str) -> None:
             legacy = await request("/dpc/legacy-dpc")
             assert legacy["run_id"] == legacy["sequence_id"] == "legacy-dpc"
             assert legacy["status"] == "completed" and legacy["steps"][0]["photo_id"] == "legacy-original"
+            assert legacy["dpc_color"] == "green"
+
+            white = await request("/runs", {"mode": "dpc", "dpc_color": "white"}, "POST", 201)
+            await complete_dpc(white["run_id"], "manual", "white")
+            assert any(group["dpc_color"] == "white" and group["run_id"] == white["run_id"]
+                       for group in (await request("/gallery"))["items"])
 
             assert (await request("/schedule"))["mode"] == "ordinary"
-            await request("/schedule", {"enabled": True, "interval_s": 2, "mode": "dpc"}, "PUT")
+            assert (await request("/schedule"))["dpc_color"] == "green"
+            await request("/schedule", {"enabled": True, "interval_s": 2, "mode": "dpc", "dpc_color": "white"}, "PUT")
             scheduled = (await request("/status"))["current_run"]["run_id"]
-            result = await complete_dpc(scheduled, "scheduled")
+            result = await complete_dpc(scheduled, "scheduled", "white")
             assert (await request("/status"))["last_scheduled_success_at"] == result["finished_at"]
             for _ in range(100):
                 next_run = (await request("/status"))["current_run"]
@@ -216,7 +233,8 @@ async def run(base: str) -> None:
             assert next_run and next_run["run_id"] != scheduled
             await request("/schedule", {"enabled": False, "interval_s": 600}, "PUT")
             assert (await request("/schedule"))["mode"] == "dpc"
-            await complete_dpc(next_run["run_id"], "scheduled")
+            assert (await request("/schedule"))["dpc_color"] == "white"
+            await complete_dpc(next_run["run_id"], "scheduled", "white")
 
             failure = await request("/runs", {"mode": "dpc"}, "POST", 201)
             run_id = failure["run_id"]
@@ -239,6 +257,21 @@ async def run(base: str) -> None:
             assert result["reason"] == "driver_failure" and result["completed_count"] == 1, result
             await no_message(camera)
 
+            dimmed = await request("/runs", {"mode": "dpc"}, "POST", 201)
+            first = await receive(esp, "command")
+            await ack(first, dimmed["run_id"], "UP")
+            frame = await receive(camera, "capture")
+            await upload(camera, frame["task_id"])
+            await heartbeat(camera, False)
+            second = await receive(esp, "command")
+            await ack(second, dimmed["run_id"], "DOWN", brightness=45)
+            end = await receive(esp, "command")
+            assert end["params"]["action"] == "end"
+            await ack(end, None, None)
+            result = await wait_result(dimmed["run_id"])
+            assert result["reason"] == "lighting_state_mismatch" and result["completed_count"] == 1
+            await no_message(camera)
+
             lost = await request("/runs", {"mode": "dpc"}, "POST", 201)
             first = await receive(esp, "command")
             await ack(first, lost["run_id"], "UP")
@@ -251,10 +284,12 @@ async def run(base: str) -> None:
     print("DPC CHECK PASSED (manual, scheduled, grouping, busy, partial failure and disconnect)")
 
 
-def request_light(base: str) -> int:
+def request_light(base: str, *, brightness=None) -> int:
+    payload = ({"command": "set_light_pattern", "params": {"pattern": "FULL"}} if brightness is None
+               else {"command": "set_light_brightness", "params": {"value": brightness}})
     req = urllib.request.Request(
         base + "/api/v1/devices/incubator-001/commands", method="POST",
-        data=b'{"command":"set_light_pattern","params":{"pattern":"FULL"}}',
+        data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", "X-Requested-With": "dashboard"},
     )
     try:
@@ -271,6 +306,7 @@ def main() -> None:
         with closing(sqlite3.connect(database)) as conn:
             schema = (SERVER_DIR / "schema.sql").read_text(encoding="utf-8")
             schema = schema.replace(",\n  run_id TEXT\n", "\n")
+            schema = schema.replace("  dpc_color TEXT,\n", "").replace(",\n  dpc_color TEXT NOT NULL DEFAULT 'green'\n", "\n")
             schema = schema.replace(",\n  mode TEXT NOT NULL DEFAULT 'ordinary',\n  full_light INTEGER NOT NULL DEFAULT 0\n", "\n")
             conn.executescript(schema)
             with conn:

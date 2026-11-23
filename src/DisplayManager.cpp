@@ -37,15 +37,11 @@ void formatCo2(char *buffer, size_t size, const SystemState &state) {
 }
 
 void formatLight(char *buffer, size_t size, const SystemState &state) {
-  if (state.captureLightActive()) {
-    snprintf(buffer, size, "%s %s",
-             state.effectiveLightPattern() == LightPattern::Full ? "CAP" : "DPC",
-             lightPatternName(state.effectiveLightPattern()));
-  } else if (state.lightEnabled) {
-    snprintf(buffer, size, "%s", lightPatternName(state.lightPattern));
-  } else {
-    snprintf(buffer, size, "OFF");
-  }
+  static const char *const labels[] = {
+      "G-UP", "G-DOWN", "G-LEFT", "G-RIGHT", "FULL",
+      "W-UP", "W-DOWN", "W-LEFT", "W-RIGHT",
+  };
+  snprintf(buffer, size, "%s", labels[static_cast<uint8_t>(state.effectiveLightPattern())]);
 }
 
 void formatSetTemperature(char *buffer, size_t size, const SystemState &state) {
@@ -151,16 +147,21 @@ void renderLayout(Display &display, const SystemState &state, int originX,
   };
 
   formatSetTemperature(valueText, sizeof(valueText), state);
-  drawControl(SettingsItem::SetTemperature, 8, ControlRow1Y, "SET TEMP",
+  char temperatureLabel[16];
+  snprintf(temperatureLabel, sizeof(temperatureLabel), "SET TEMP %u%%", heatingPowerPercent(state));
+  drawControl(SettingsItem::SetTemperature, 8, ControlRow1Y, temperatureLabel,
                valueText, TFT_WHITE, state.heatingEnabled);
   formatLight(valueText, sizeof(valueText), state);
-  drawControl(SettingsItem::Light, 108, ControlRow1Y, "LIGHT", valueText,
+  const char *lightLabel = state.captureLightActive()
+                              ? (state.effectiveLightPattern() == LightPattern::Full ? "CAP LIGHT" : "DPC LIGHT")
+                              : (state.lightEnabled ? "LIGHT" : "LIGHT OFF");
+  drawControl(SettingsItem::Light, 108, ControlRow1Y, lightLabel, valueText,
               state.effectiveLightEnabled() ? TFT_YELLOW : TFT_WHITE,
               state.effectiveLightEnabled());
-  snprintf(valueText, sizeof(valueText), "%u%%",
-           state.fanEnabled ? state.fanPower : 0);
-  drawControl(SettingsItem::Fan, 208, ControlRow1Y, "FAN", valueText,
-              state.fanEnabled ? TFT_GREEN : TFT_WHITE, state.fanEnabled);
+  snprintf(valueText, sizeof(valueText), "%u%%", state.lightBrightness);
+  drawControl(SettingsItem::LightBrightness, 208, ControlRow1Y, "BRIGHT", valueText,
+              state.effectiveLightEnabled() ? TFT_YELLOW : TFT_WHITE,
+              state.effectiveLightEnabled());
 
   const char *saveText = state.settingsSaveFailed
                              ? "ERROR"
@@ -172,15 +173,9 @@ void renderLayout(Display &display, const SystemState &state, int originX,
   drawControl(SettingsItem::Save, 8, ControlRow2Y, "SAVE SET", saveText,
               saveColor, true);
 
-  const uint8_t power = heatingPowerPercent(state);
-  char powerText[8];
-  snprintf(powerText, sizeof(powerText), "%u%%", power);
-  drawControl(SettingsItem::Count, 108, ControlRow2Y, "HEAT POWER", powerText,
-              state.heatingEnabled ? TFT_ORANGE : TFT_WHITE,
-              state.heatingEnabled);
-  display.fillRoundRect(x(154), y(ControlRow2Y + 22), 27, 4, 2, MutedColor);
-  display.fillRoundRect(x(154), y(ControlRow2Y + 22), power * 27 / 100, 4, 2,
-                        TFT_ORANGE);
+  snprintf(valueText, sizeof(valueText), "%u%%", state.fanEnabled ? state.fanPower : 0);
+  drawControl(SettingsItem::Fan, 108, ControlRow2Y, "FAN", valueText,
+              state.fanEnabled ? TFT_GREEN : TFT_WHITE, state.fanEnabled);
 
   drawControl(SettingsItem::Valve, 208, ControlRow2Y, "VALVE",
               state.valveEnabled ? "AUTO" : "OFF",

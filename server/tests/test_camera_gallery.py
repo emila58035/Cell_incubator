@@ -132,9 +132,19 @@ def main() -> None:
                 check("dashboard links to camera and latest photo", page.locator(".camera-preview a").first.get_attribute("href") == "/camera.html")
                 page.goto(base + "/camera.html")
                 page.wait_for_function("state.galleryVersion !== null")
+
+                def show_white_capability(route):
+                    response = route.fetch()
+                    payload = response.json()
+                    payload["lighting"].update(online=True, supported=True, white_supported=True)
+                    route.fulfill(response=response, json=payload)
+
+                page.route("**/api/v1/camera/status", show_white_capability)
+                page.evaluate("refresh()")
                 page.locator("#interval").fill("300")
                 page.locator("#scheduleFullLight").check()
                 page.locator("#scheduleMode").select_option("dpc")
+                page.locator("#scheduleDpcColor").select_option("white")
                 check("DPC hides the ordinary FULL option", not page.locator("#scheduleFullLightOption").is_visible())
                 page.locator("#enabled").check()
                 check("unsaved schedule changes are explicit", page.locator("#scheduleDirty").inner_text() == "有未保存的修改" and page.locator("#saveSchedule").inner_text() == "开启定时拍照")
@@ -143,7 +153,7 @@ def main() -> None:
                 page.locator("#saveSchedule").click()
                 page.wait_for_function("!state.saving && !state.scheduleDirty && document.getElementById('message').textContent === '定时计划已保存'")
                 schedule = api("GET", "/schedule")
-                check("browser saves schedule and ordinary FULL preference", schedule["interval_s"] == 300 and schedule["mode"] == "dpc" and schedule["full_light"])
+                check("browser saves schedule color and ordinary FULL preference", schedule["interval_s"] == 300 and schedule["mode"] == "dpc" and schedule["dpc_color"] == "white" and schedule["full_light"])
                 check("offline scheduled attempt is visible", "相机离线" in page.locator("#scheduledTaskStatus").inner_text() and "已跳过" in page.locator("#runStatus").inner_text())
                 page.locator("#intervalPreset").select_option("60")
                 check("interval preset fills seconds", page.locator("#interval").input_value() == "60")
@@ -152,8 +162,10 @@ def main() -> None:
                 page.reload()
                 page.wait_for_function("state.galleryVersion !== null")
                 check("reload restores schedule independently of manual mode", page.locator("#captureMode").input_value() == "ordinary" and page.locator("#scheduleMode").input_value() == "dpc" and page.locator("#scheduleStatus").inner_text() == "已启用")
+                check("reload restores scheduled white independently", page.locator("#scheduleDpcColor").input_value() == "white" and page.locator("#captureDpcColor").input_value() == "green")
                 page.locator("#scheduleMode").select_option("ordinary")
                 check("ordinary FULL preference survives reload", page.locator("#scheduleFullLight").is_checked())
+                page.unroute("**/api/v1/camera/status", show_white_capability)
                 api("PUT", "/schedule", {"enabled":False,"interval_s":300,"mode":"ordinary","full_light":False})
                 image_path = root / "simulated.png"
                 image_path.write_bytes(PNG)
@@ -177,7 +189,8 @@ def main() -> None:
                 api("PUT", "/schedule", {"enabled":True,"interval_s":30})
                 page.wait_for_function("document.getElementById('scheduledSuccess').textContent.length > 0")
                 with closing(sqlite3.connect(root / "data.db")) as conn, conn:
-                    conn.execute("INSERT INTO camera_runs VALUES ('busy-attempt','scheduled','ordinary','skipped',?,?, 'camera_busy')", (api("GET", "/status")["server_ts"] + 1,) * 2)
+                    conn.execute("INSERT INTO camera_runs (run_id,source,mode,status,created_at,finished_at,reason) "
+                                 "VALUES ('busy-attempt','scheduled','ordinary','skipped',?,?, 'camera_busy')", (api("GET", "/status")["server_ts"] + 1,) * 2)
                 page.wait_for_function("document.getElementById('scheduledTaskStatus').textContent.includes('相机忙')")
                 current = api("GET", "/status")
                 check("scheduled skip retains previous success and manual result", current["latest_scheduled_run"]["status"] == "skipped" and current["last_scheduled_success_at"] is not None and current["latest_manual_task"]["status"] == "completed")
@@ -200,7 +213,7 @@ def main() -> None:
                 fixture["busy"] = True
                 recent = api("GET", "/photos/latest")
                 fixture["current_run"] = {
-                    "run_id": "in-progress", "mode": "dpc", "source": "scheduled", "status": "running",
+                    "run_id": "in-progress", "mode": "dpc", "source": "scheduled", "status": "running", "dpc_color": "white",
                     "created_at": recent["captured_at"], "completed_count": 2, "steps": [
                         {**recent, "step": 0, "capture_status": "completed"},
                         {**recent, "step": 1, "capture_status": "completed"},
@@ -208,7 +221,7 @@ def main() -> None:
                     ],
                 }
                 fixture_refresh()
-                check("DPC result shows four fixed directions and progress", page.locator("#runFrames > *").count() == 4 and "2/4" in page.locator("#runStatus").inner_text() and "上传中" in page.locator("#runFrames").inner_text())
+                check("DPC result shows its color, four directions and progress", page.locator("#runFrames > *").count() == 4 and "白光" in page.locator("#runStatus").inner_text() and "2/4" in page.locator("#runStatus").inner_text() and "上传中" in page.locator("#runFrames").inner_text())
                 page.reload()
                 page.wait_for_function("document.getElementById('runStatus').textContent.includes('2/4')")
                 check("reload restores running DPC and keeps shutter disabled", page.locator("#capture").is_disabled() and page.locator("#runFrames img").count() == 2)

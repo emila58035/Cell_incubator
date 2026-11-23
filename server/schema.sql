@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS telemetry (
 
   target_temperature REAL,
   heater_on   INTEGER, heater_pwm INTEGER,
-  light       INTEGER, light_pct  INTEGER, light_pattern TEXT,
+  light       INTEGER, light_pct  INTEGER, light_pattern TEXT, light_set_pct INTEGER,
   fan         INTEGER,
   fan_pct     INTEGER,
   valve_enabled INTEGER,
@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS camera_runs (
   run_id TEXT PRIMARY KEY,
   source TEXT NOT NULL,
   mode TEXT NOT NULL,
+  dpc_color TEXT,
   status TEXT NOT NULL,
   created_at REAL NOT NULL,
   finished_at REAL,
@@ -130,7 +131,8 @@ CREATE TABLE IF NOT EXISTS camera_schedule (
   enabled    INTEGER NOT NULL DEFAULT 0,
   interval_s INTEGER NOT NULL DEFAULT 600 CHECK (interval_s >= 1),
   mode TEXT NOT NULL DEFAULT 'ordinary',
-  full_light INTEGER NOT NULL DEFAULT 0
+  full_light INTEGER NOT NULL DEFAULT 0,
+  dpc_color TEXT NOT NULL DEFAULT 'green'
 );
 
 INSERT OR IGNORE INTO camera_schedule (id, enabled, interval_s) VALUES (1, 0, 600);

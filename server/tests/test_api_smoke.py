@@ -48,9 +48,9 @@ TOKENS_PATH.write_text(
 
 conn = sqlite3.connect(DB_PATH)
 # Exercise upgrading a database created before fan PWM support.
-conn.executescript((SERVER_DIR / "schema.sql").read_text(encoding="utf-8").replace(
-    "  fan_pct     INTEGER,\n", ""
-))
+conn.executescript((SERVER_DIR / "schema.sql").read_text(encoding="utf-8")
+                   .replace("  fan_pct     INTEGER,\n", "")
+                   .replace(", light_set_pct INTEGER", ""))
 conn.commit()
 conn.close()
 
@@ -184,6 +184,7 @@ try:
     check("heater_pwm stored", L["heater_pwm"] == 128)
     check("fan_pct migrated and stored", L["fan_pct"] == 60)
     check("light pattern stored", L["light_pattern"] == "UP")
+    check("legacy report has no remembered brightness", L["light_set_pct"] is None)
     check("heater_pct derived (128/255)", L["heater_pct"] == 50.2, L["heater_pct"])
     check("device online", L["online"] is True)
     check("label taken from the token file", L["label"] == "box one", L["label"])

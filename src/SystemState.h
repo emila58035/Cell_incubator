@@ -6,8 +6,9 @@
 enum class SettingsItem : uint8_t {
   SetTemperature,
   Light,
-  Fan,
+  LightBrightness,
   Save,
+  Fan,
   Valve,
   Count,
 };
@@ -30,11 +31,12 @@ struct SystemState {
   uint32_t heaterDuty;
   bool heatingEnabled;
   bool lightEnabled;
-  uint8_t lightBrightness;  // Legacy telemetry: on=100, off=0.
+  uint8_t lightBrightness;
   LightPattern lightPattern;
   char captureLightRun[37] = {};
   uint32_t captureLightUntil = 0;
   LightPattern captureLightPattern = LightPattern::Up;
+  uint8_t captureLightBrightness = 100;
   bool fanEnabled;
   uint8_t fanPower;
   bool valveEnabled;
@@ -58,6 +60,9 @@ struct SystemState {
   bool effectiveLightEnabled() const { return captureLightActive() || lightEnabled; }
   LightPattern effectiveLightPattern() const {
     return captureLightActive() ? captureLightPattern : lightPattern;
+  }
+  uint8_t effectiveLightBrightness() const {
+    return captureLightActive() ? captureLightBrightness : (lightEnabled ? lightBrightness : 0);
   }
   void expireCaptureLight(uint32_t now) {
     if (captureLightActive() && (int32_t)(now - captureLightUntil) >= 0) {

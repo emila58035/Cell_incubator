@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -21,7 +22,9 @@ SERVER_DIR = Path(__file__).resolve().parents[1]
 SANDBOX = Path(tempfile.mkdtemp(prefix="incubator-ws-test-"))
 DB_PATH = SANDBOX / "data.db"
 TOKENS_PATH = SANDBOX / "devices.json"
-PORT = 8111
+with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+    PORT = probe.getsockname()[1]
 TOKEN = "t" * 64
 TOKENS_PATH.write_text(json.dumps({"incubator-001": {"token": TOKEN}}), encoding="utf-8")
 conn = sqlite3.connect(DB_PATH)
@@ -46,7 +49,17 @@ server = subprocess.Popen(
 
 
 async def run() -> None:
-    await asyncio.sleep(0.6)
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{PORT}/healthz", timeout=1).close()
+            break
+        except OSError:
+            if server.poll() is not None:
+                raise RuntimeError(server.stderr.read().decode(errors="replace"))
+            if time.monotonic() >= deadline:
+                raise RuntimeError("WebSocket test server did not become ready")
+            await asyncio.sleep(0.1)
     headers = {"Authorization": f"Bearer {TOKEN}"}
     async with websockets.connect(
         f"ws://127.0.0.1:{PORT}/api/v1/device-stream", additional_headers=headers

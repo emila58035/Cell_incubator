@@ -10,7 +10,8 @@ namespace {
 constexpr char StorageNamespace[] = "incubator";
 constexpr char StorageKey[] = "settings";
 constexpr uint32_t StorageMagic = 0x43494E43;
-constexpr uint16_t StorageVersion = 5;
+constexpr uint16_t StorageVersion = 6;
+constexpr uint16_t PatternStorageVersion = 5;
 constexpr uint16_t FanStorageVersion = 4;
 constexpr uint16_t ValveStorageVersion = 3;
 constexpr uint16_t LegacyStorageVersion = 1;
@@ -72,9 +73,9 @@ bool SettingsStorage::saveNow(SystemState &state) {
 SettingsStorage::Snapshot SettingsStorage::capture(const SystemState &state) {
   Snapshot snapshot{};
   snapshot.setpointTenths = static_cast<int16_t>(round(state.setpoint * 10.0));
-  snapshot.lightBrightness = state.lightEnabled ? 100 : 0;
+  snapshot.lightBrightness = state.lightBrightness;
   snapshot.lightPattern = state.lightPattern;
-  snapshot.lightEnabled = state.lightEnabled && snapshot.lightBrightness > 0;
+  snapshot.lightEnabled = state.lightEnabled;
   snapshot.fanPower = state.fanEnabled ? state.fanPower : 0;
   snapshot.fanEnabled = snapshot.fanPower > 0;
   snapshot.valveEnabled = state.valveEnabled;
@@ -102,7 +103,8 @@ bool SettingsStorage::load(SystemState &state) {
       static_cast<int16_t>(round(Config::MaximumSetpoint * 10.0));
   const bool valid =
       bytesRead == sizeof(stored) && stored.magic == StorageMagic &&
-      (stored.version == StorageVersion || stored.version == FanStorageVersion ||
+      (stored.version == StorageVersion || stored.version == PatternStorageVersion ||
+       stored.version == FanStorageVersion ||
        stored.version == ValveStorageVersion ||
        stored.version == LegacyStorageVersion) &&
       stored.checksum == calculateChecksum(stored) &&
@@ -110,20 +112,24 @@ bool SettingsStorage::load(SystemState &state) {
       stored.setpointTenths <= maximumSetpoint &&
       stored.lightBrightness <= 100 &&
       (stored.version < FanStorageVersion || stored.fanPower <= 100) &&
+      (stored.version != PatternStorageVersion ||
+       stored.lightPattern <= static_cast<uint8_t>(LightPattern::Full)) &&
       (stored.version < StorageVersion ||
-       stored.lightPattern <= static_cast<uint8_t>(LightPattern::Full));
+       (stored.lightPattern < static_cast<uint8_t>(LightPattern::Count) &&
+        stored.lightBrightness >= Config::LightBrightnessStep &&
+        stored.lightBrightness % Config::LightBrightnessStep == 0));
   if (!valid) {
     return false;
   }
 
   state.setpoint = stored.setpointTenths / 10.0;
   state.lightPattern =
-      stored.version == StorageVersion
+      stored.version >= PatternStorageVersion
           ? static_cast<LightPattern>(stored.lightPattern)
           : LightPattern::Full;
-  state.lightBrightness = stored.lightBrightness;
+  state.lightBrightness = stored.version == StorageVersion ? stored.lightBrightness : 100;
   state.lightEnabled = (stored.flags & LightEnabledFlag) != 0 &&
-                       state.lightBrightness > 0;
+                       stored.lightBrightness > 0;
   const uint8_t fanFlag = stored.version == LegacyStorageVersion
                               ? LegacyFanEnabledFlag
                               : FanEnabledFlag;
@@ -174,9 +180,10 @@ bool SettingsStorage::save(const Snapshot &settings) {
 void SettingsStorage::logSettings(const char *event,
                                   const Snapshot &settings) {
   Serial.printf(
-      "[SETTINGS] %s: setpoint=%.1f C, light=%s/%s, fan=%s/%u%%, valve=%s\n",
+      "[SETTINGS] %s: setpoint=%.1f C, light=%s/%s/%u%%, fan=%s/%u%%, valve=%s\n",
       event, settings.setpointTenths / 10.0,
       settings.lightEnabled ? "ON" : "OFF", lightPatternName(settings.lightPattern),
+      settings.lightBrightness,
       settings.fanEnabled ? "ON" : "OFF", settings.fanPower,
       settings.valveEnabled ? "AUTO" : "OFF");
 }

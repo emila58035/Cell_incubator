@@ -6,13 +6,16 @@
 int main() {
   SystemState state;
   state.lightPattern = LightPattern::Full;
+  state.lightBrightness = 40;
   std::strcpy(state.captureLightRun, "00000000-0000-0000-0000-000000000000");
   state.captureLightPattern = LightPattern::Right;
+  state.captureLightBrightness = state.lightBrightness;
   state.captureLightUntil = 10;
 
   state.expireCaptureLight(UINT32_MAX);
   assert(state.captureLightActive());
   assert(state.effectiveLightEnabled());
+  assert(state.effectiveLightBrightness() == 40);
   assert(state.effectiveLightPattern() == LightPattern::Right);
   assert(!state.lightEnabled);
   assert(state.lightPattern == LightPattern::Full);
@@ -21,6 +24,7 @@ int main() {
   state.expireCaptureLight(10);
   assert(!state.captureLightActive());
   assert(!state.effectiveLightEnabled());
+  assert(state.effectiveLightBrightness() == 0 && state.lightBrightness == 40);
   assert(state.effectiveLightPattern() == LightPattern::Full);
   assert(state.displayDirty);
 

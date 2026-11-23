@@ -48,6 +48,7 @@ dialog { width:min(1000px,96vw); max-height:94vh; border:1px solid var(--line); 
       <h2 id="manualTitle">立即拍摄</h2>
       <label for="captureMode">拍照模式</label>
       <select id="captureMode"><option value="ordinary">普通 · 单张</option><option value="dpc">DPC · 四方向</option></select>
+      <label id="captureDpcColorOption" hidden>DPC 光色<select id="captureDpcColor"><option value="green">绿光</option><option value="white" disabled>白光</option></select></label>
       <label id="captureFullLightOption" class="switch-label"><input id="captureFullLight" type="checkbox">拍摄时打开 FULL 照明</label>
       <p id="captureHelp" class="muted">使用当前照明拍摄一张。</p>
       <button id="capture" class="primary" type="button" disabled>拍摄一张</button>
@@ -59,6 +60,7 @@ dialog { width:min(1000px,96vw); max-height:94vh; border:1px solid var(--line); 
       <div class="countdown-panel"><p id="scheduleCadence" class="muted"></p><p id="nextCapture">尚未启用</p><p id="nextCaptureTime" class="muted"></p></div>
       <label class="switch-label"><input id="enabled" type="checkbox" role="switch">启用定时拍照</label>
       <label>拍照模式<select id="scheduleMode"><option value="ordinary">普通 · 单张</option><option value="dpc">DPC · 四方向</option></select></label>
+      <label id="scheduleDpcColorOption" hidden>DPC 光色<select id="scheduleDpcColor"><option value="green">绿光</option><option value="white" disabled>白光</option></select></label>
       <label id="scheduleFullLightOption" class="switch-label"><input id="scheduleFullLight" type="checkbox">拍摄时打开 FULL 照明</label>
       <div class="schedule-fields">
         <label>拍照间隔<select id="intervalPreset"><option value="30">30 秒</option><option value="60">1 分钟</option><option value="300">5 分钟</option><option value="600" selected>10 分钟</option><option value="custom">自定义</option></select></label>
@@ -88,6 +90,7 @@ const reasons = {
   capture_timeout:"拍摄超时",camera_disconnected:"相机断开连接",server_restarted:"服务器已重启",
   lighting_not_configured:"未配置照明设备",lighting_offline:"照明设备离线",
   lighting_unsupported:"照明固件需要升级",lighting_ack_timeout:"等待照明确认超时",
+  lighting_upgrade_required:"白光 DPC 需要升级照明固件",
   lighting_state_mismatch:"照明反馈与指定图案不符",lighting_lost:"拍摄时失去照明确认",
   capture_light_busy:"照明已被其他任务占用",capture_light_expired:"照明锁已失效",
   lighting_restore_failed:"未收到照明恢复确认",photo_not_found:"照片不存在",photo_delete_failed:"删除失败"
@@ -165,12 +168,12 @@ async function loadGallery() {
     const entry=document.createElement("article");
     entry.className="gallery-group";
     const heading=document.createElement("h3");
-    const mode=group.mode === "dpc" ? "DPC" : "普通";
+    const mode=group.mode === "dpc" ? `DPC ${dpcColorLabel(group.dpc_color)}` : "普通";
     const source=group.source === "scheduled" ? "定时" : group.source === "manual" ? "手动" : "";
     heading.textContent=[mode,source,dateText(group.created_at ?? group.last_photo_at)].filter(Boolean).join(" · ");
     const frames=document.createElement("div");
     frames.className="frame-grid";
-    for (const photo of group.photos) frames.append(photoCard(photo,photo.pattern || dateText(photo.captured_at),true));
+    for (const photo of group.photos) frames.append(photoCard(photo,photo.pattern?.replace(/^WHITE_/,"") || dateText(photo.captured_at),true));
     entry.append(heading,frames);
     $("gallery").append(entry);
   }
@@ -181,6 +184,7 @@ async function loadGallery() {
   selection();
 }
 function taskTone(task) { return task.status === "completed" ? "good" : task.status === "failed" ? "bad" : task.status === "skipped" ? "warn" : ""; }
+function dpcColorLabel(color) { return color === "white" ? "白光" : "绿光"; }
 function taskText(task) { return (states[task.status] || task.status) + (task.reason ? " · " + (reasons[task.reason] || task.reason) : ""); }
 function renderRun(run) {
   const version=JSON.stringify(run);
@@ -198,7 +202,7 @@ function renderRun(run) {
   const failed=run.steps.findIndex(frame => frame.capture_status === "failed");
   const failedDirection=dpc && run.status === "failed" ? directions[failed >= 0 ? failed : run.completed_count] : null;
   $("runStatus").textContent=[
-    (run.source === "scheduled" ? "定时" : "手动") + (dpc ? " DPC" : "普通拍摄"),
+    (run.source === "scheduled" ? "定时" : "手动") + (dpc ? ` DPC ${dpcColorLabel(run.dpc_color)}` : "普通拍摄"),
     !dpc && run.steps[0]?.pattern === "FULL" ? "FULL 照明" : "",
     taskText(run),
     dpc ? `${run.completed_count}/4` : "",
@@ -227,6 +231,12 @@ function scheduleAction() {
   $("scheduleDirty").textContent=state.scheduleDirty ? "有未保存的修改" : "";
   $("saveSchedule").textContent=!$("enabled").checked ? (state.schedule?.enabled ? "关闭定时拍照" : "保存配置") : state.schedule?.enabled ? "保存修改" : "开启定时拍照";
 }
+function renderScheduleLighting() {
+  const dpc=$("scheduleMode").value === "dpc";
+  $("scheduleFullLightOption").hidden=dpc;
+  $("scheduleDpcColorOption").hidden=!dpc;
+  $("scheduleDpcColor").options[1].disabled=!state.status?.lighting?.white_supported;
+}
 function renderCountdown() {
   const schedule=state.schedule;
   if (!schedule) return;
@@ -247,19 +257,22 @@ function renderCountdown() {
   $("nextCapture").textContent=text; $("nextCapture").className=enabled && tone !== "good" ? tone : "";
   $("nextCaptureTime").textContent=enabled && schedule.next_capture_at !== null ? "计划时间：" + dateText(schedule.next_capture_at) : "开启后将在服务器自动执行";
   const interval=schedule.interval_s;
-  const modeLabel=schedule.mode === "dpc" ? "DPC" : schedule.full_light ? "普通拍摄 · FULL 照明" : "普通拍摄";
+  const modeLabel=schedule.mode === "dpc" ? `DPC ${dpcColorLabel(schedule.dpc_color)}` : schedule.full_light ? "普通拍摄 · FULL 照明" : "普通拍摄";
   $("scheduleCadence").textContent=enabled ? `${modeLabel} · 每 ${interval%60 === 0 ? interval/60 + " 分钟" : interval + " 秒"}尝试一次` : "";
 }
 function renderCaptureControl() {
   const status=state.status, lighting=status?.lighting;
   const dpc=$("captureMode").value === "dpc";
   const needsLighting=dpc || $("captureFullLight").checked;
-  const lightIssue=needsLighting && (!lighting?.online || !lighting?.supported || lighting?.locked);
+  const needsWhite=dpc && $("captureDpcColor").value === "white";
+  const lightIssue=needsLighting && (!lighting?.online || !lighting?.supported || lighting?.locked || (needsWhite && !lighting.white_supported));
   $("captureFullLightOption").hidden=dpc;
+  $("captureDpcColorOption").hidden=!dpc;
+  $("captureDpcColor").options[1].disabled=!lighting?.white_supported;
   $("captureHelp").textContent=!needsLighting ? "使用当前照明拍摄一张。" :
     lighting?.locked ? "照明正在被拍摄任务占用。" :
     !lighting?.online ? "此模式需要照明设备在线。" :
-    !lighting.supported ? "此模式需要更新照明固件。" :
+    !lighting.supported || (needsWhite && !lighting.white_supported) ? "此模式需要更新照明固件。" :
     dpc ? "按上、下、左、右拍摄四张，结束后恢复照明。" : "临时打开 FULL 照明，结束后恢复原设置。";
   $("capture").disabled=state.requesting || !state.connected || !status?.ready || status.busy || lightIssue;
   $("capture").textContent=state.requesting ? "正在发送…" : dpc ? "开始 DPC 拍摄" : "拍摄一张";
@@ -287,10 +300,11 @@ async function refresh() {
       $("interval").value=status.schedule.interval_s;
       $("scheduleMode").value=status.schedule.mode || "ordinary";
       $("scheduleFullLight").checked=Boolean(status.schedule.full_light);
+      $("scheduleDpcColor").value=status.schedule.dpc_color || "green";
       syncPreset();
       state.scheduleLoaded=true;
     }
-    $("scheduleFullLightOption").hidden=$("scheduleMode").value === "dpc";
+    renderScheduleLighting();
     $("saveSchedule").disabled=state.saving;
     scheduleAction();
     renderCountdown();
@@ -320,7 +334,8 @@ $("capture").onclick=async () => {
   renderCaptureControl();
   message("");
   const mode=$("captureMode").value;
-  const request=jsonOptions("POST",{mode,full_light:mode === "ordinary" && $("captureFullLight").checked});
+  const request=jsonOptions("POST",{mode,full_light:mode === "ordinary" && $("captureFullLight").checked,
+    dpc_color:$("captureDpcColor").value});
   request.headers["X-Requested-With"]="dashboard";
   try { renderRun(await api("/runs",request)); }
   catch (error) { message(error.message,true); }
@@ -330,10 +345,11 @@ $("capture").onclick=async () => {
 };
 $("captureMode").onchange=renderCaptureControl;
 $("captureFullLight").onchange=renderCaptureControl;
+$("captureDpcColor").onchange=renderCaptureControl;
 $("scheduleForm").oninput=event => {
   if (event.target.id === "intervalPreset" && event.target.value !== "custom") $("interval").value=event.target.value;
   if (event.target.id === "interval") syncPreset();
-  $("scheduleFullLightOption").hidden=$("scheduleMode").value === "dpc";
+  renderScheduleLighting();
   state.scheduleDirty=true; scheduleAction();
 };
 $("scheduleForm").onsubmit=async event => {
@@ -342,7 +358,8 @@ $("scheduleForm").onsubmit=async event => {
   $("saveSchedule").disabled=true;
   try {
     await api("/schedule",jsonOptions("PUT",{enabled:$("enabled").checked,
-      interval_s:Number($("interval").value),mode:$("scheduleMode").value,full_light:$("scheduleFullLight").checked}));
+      interval_s:Number($("interval").value),mode:$("scheduleMode").value,full_light:$("scheduleFullLight").checked,
+      dpc_color:$("scheduleDpcColor").value}));
     state.scheduleDirty=false;
     message("定时计划已保存");
     await refresh();

@@ -61,11 +61,15 @@ DEVICE_ID_MAX = 64
 HEAP_MAX = 8 * 1024 * 1024
 HISTORY_POINT_LIMIT = 2000
 COMMAND_TTL_S = 60
-COMMAND_TYPES = {"set_temperature", "set_heater", "set_light", "set_light_pattern", "set_fan", "set_valve_enabled"}
+LIGHT_COMMANDS = {"set_light", "set_light_pattern", "set_light_brightness"}
+COMMAND_TYPES = {"set_temperature", "set_heater", "set_fan", "set_valve_enabled"} | LIGHT_COMMANDS
+WHITE_LIGHT_PATTERNS = ("WHITE_UP", "WHITE_DOWN", "WHITE_LEFT", "WHITE_RIGHT")
+LIGHT_PATTERNS = ("UP", "DOWN", "LEFT", "RIGHT", "FULL", *WHITE_LIGHT_PATTERNS)
 WS_HEARTBEAT_TIMEOUT_S = 45
 ws_clients: dict[str, WebSocket] = {}
 ws_seen: dict[str, int] = {}
 ws_capture_light: dict[str, WebSocket] = {}
+ws_light_controls: dict[str, WebSocket] = {}
 ws_light_runs: dict[str, str | None] = {}
 
 
@@ -78,7 +82,8 @@ class ControlState(BaseModel):
     heater_pwm: Optional[int] = Field(default=None, ge=0, le=255)
     light: Optional[bool] = None
     light_pct: Optional[int] = Field(default=None, ge=0, le=100)
-    light_pattern: Optional[str] = Field(default=None, pattern="^(UP|DOWN|LEFT|RIGHT|FULL)$")
+    light_set_pct: Optional[int] = Field(default=None, ge=5, le=100, multiple_of=5)
+    light_pattern: Optional[str] = Field(default=None, pattern="^(" + "|".join(LIGHT_PATTERNS) + ")$")
     fan: Optional[bool] = None
     fan_pct: Optional[int] = Field(default=None, ge=0, le=100)
     valve_enabled: Optional[bool] = None
@@ -134,8 +139,12 @@ def _command_valid(command: str, params: dict[str, Any]) -> Optional[str]:
         if not isinstance(brightness, int) or isinstance(brightness, bool) or not 0 <= brightness <= 100:
             return "brightness_out_of_range"
     elif command == "set_light_pattern":
-        if params.get("pattern") not in ("UP", "DOWN", "LEFT", "RIGHT", "FULL"):
+        if params.get("pattern") not in LIGHT_PATTERNS:
             return "invalid_light_pattern"
+    elif command == "set_light_brightness":
+        brightness = params.get("value")
+        if type(brightness) is not int or not 5 <= brightness <= 100 or brightness % 5:
+            return "invalid_light_brightness"
     elif command == "set_fan":
         if not isinstance(params.get("enabled"), bool):
             return "enabled_must_be_boolean"
@@ -230,6 +239,9 @@ def db() -> sqlite3.Connection:
     if "light_pattern" not in columns:
         with conn:
             conn.execute("ALTER TABLE telemetry ADD COLUMN light_pattern TEXT")
+    if "light_set_pct" not in columns:
+        with conn:
+            conn.execute("ALTER TABLE telemetry ADD COLUMN light_set_pct INTEGER")
     return conn
 
 
@@ -237,12 +249,12 @@ INSERT_TELEMETRY = """
 INSERT INTO telemetry (
   device_id, recv_ts, uptime_s, fw_version,
   temperature, temperature_ok, humidity, humidity_ok, co2, co2_ok, co2_available,
-  target_temperature, heater_on, heater_pwm, light, light_pct, light_pattern, fan, fan_pct, valve_enabled, valve,
+  target_temperature, heater_on, heater_pwm, light, light_pct, light_set_pct, light_pattern, fan, fan_pct, valve_enabled, valve,
   rssi, heap_free, heap_min, heap_int
 ) VALUES (
   :device_id, :recv_ts, :uptime_s, :fw_version,
   :temperature, :temperature_ok, :humidity, :humidity_ok, :co2, :co2_ok, :co2_available,
-  :target_temperature, :heater_on, :heater_pwm, :light, :light_pct, :light_pattern, :fan, :fan_pct, :valve_enabled, :valve,
+  :target_temperature, :heater_on, :heater_pwm, :light, :light_pct, :light_set_pct, :light_pattern, :fan, :fan_pct, :valve_enabled, :valve,
   :rssi, :heap_free, :heap_min, :heap_int
 )
 """
@@ -349,6 +361,7 @@ def _store_telemetry(payload: TelemetryIn, authed_device: str) -> None:
                     "target_temperature": payload.target_temperature,
                     "heater_on": _flag(payload.heater_on), "heater_pwm": payload.heater_pwm,
                     "light": _flag(payload.light), "light_pct": payload.light_pct,
+                    "light_set_pct": payload.light_set_pct,
                     "light_pattern": payload.light_pattern,
                     "fan": _flag(payload.fan), "fan_pct": payload.fan_pct,
                     "valve_enabled": _flag(payload.valve_enabled),
@@ -502,6 +515,8 @@ async def device_stream(websocket: WebSocket) -> None:
             if kind == "hello":
                 if message.get("capture_light") is True:
                     ws_capture_light[device_id] = websocket
+                if message.get("light_controls_v2") is True:
+                    ws_light_controls[device_id] = websocket
                 await websocket.send_json({"type": "hello_ack", "device_id": device_id})
                 await _send_pending_commands(device_id, websocket)
             elif kind == "heartbeat":
@@ -525,7 +540,7 @@ async def device_stream(websocket: WebSocket) -> None:
                     if status == "applied" and message.get("control_state") is not None:
                         try:
                             snapshot = ControlState.model_validate(message["control_state"])
-                            required = set(ControlState.model_fields) - {"capture_light_run_id"}
+                            required = set(ControlState.model_fields) - {"capture_light_run_id", "light_set_pct"}
                             if required <= snapshot.model_fields_set:
                                 control_state = snapshot.model_dump_json(exclude_unset=True)
                                 if "capture_light_run_id" in snapshot.model_fields_set:
@@ -551,6 +566,7 @@ async def device_stream(websocket: WebSocket) -> None:
             ws_clients.pop(device_id, None)
             ws_seen.pop(device_id, None)
             ws_capture_light.pop(device_id, None)
+            ws_light_controls.pop(device_id, None)
             ws_light_runs.pop(device_id, None)
 
 
@@ -567,8 +583,11 @@ async def create_command(
     reason = _command_valid(payload.command, payload.params)
     if reason:
         raise HTTPException(400, reason)
-    if payload.command in {"set_light", "set_light_pattern"} and light_reserved(device_id):
+    if payload.command in LIGHT_COMMANDS and light_reserved(device_id):
         raise HTTPException(409, "capture_light_busy")
+    if (payload.command == "set_light_brightness" or
+        (payload.command == "set_light_pattern" and payload.params.get("pattern") in WHITE_LIGHT_PATTERNS)) and not supports_light_controls(device_id):
+        raise HTTPException(409, "lighting_upgrade_required")
     now = int(time.time())
     command_id = str(uuid.uuid4())
     expires_ts = now + payload.expires_in
@@ -703,6 +722,7 @@ def latest(device_id: str) -> dict[str, Any]:
     out["online"] = age <= OFFLINE_AFTER_S
     out["ws_connected"] = device_id in ws_clients and now - ws_seen.get(device_id, 0) <= WS_HEARTBEAT_TIMEOUT_S
     out["capture_light_locked"] = light_reserved(device_id)
+    out["light_controls_v2"] = supports_light_controls(device_id)
     out["publish_interval_s"] = PUBLISH_INTERVAL_S
     out["offline_after_s"] = OFFLINE_AFTER_S
     out["label"] = (device["label"] if device else None) or _label(device_id)
@@ -935,6 +955,7 @@ def lighting_status() -> dict[str, Any]:
     run_id = ws_light_runs.get(device_id)
     return {"device_id": device_id, "online": online,
             "supported": online and ws_capture_light.get(device_id) is websocket,
+            "white_supported": online and supports_light_controls(device_id),
             "run_id": run_id, "locked": bool(run_id or camera_api.lighting_run_id)}
 
 
@@ -944,7 +965,12 @@ def light_reserved(device_id: str) -> bool:
     ))
 
 
-async def set_capture_light(action: str, run_id: str, pattern: str | None, lease_s: int) -> None:
+def supports_light_controls(device_id: str | None) -> bool:
+    websocket = ws_light_controls.get(device_id)
+    return websocket is not None and ws_clients.get(device_id) is websocket
+
+
+async def set_capture_light(action: str, run_id: str, pattern: str | None, lease_s: int) -> int | None:
     lighting = lighting_status()
     device_id = lighting["device_id"]
     if device_id is None:
@@ -953,6 +979,8 @@ async def set_capture_light(action: str, run_id: str, pattern: str | None, lease
         raise RuntimeError("lighting_offline")
     if not lighting["supported"]:
         raise RuntimeError("lighting_unsupported")
+    if pattern in WHITE_LIGHT_PATTERNS and not lighting["white_supported"]:
+        raise RuntimeError("lighting_upgrade_required")
     websocket = ws_clients[device_id]
     command_id = str(uuid.uuid4())
     params = {"action": action, "run_id": run_id, "pattern": pattern, "lease_s": lease_s}
@@ -976,9 +1004,12 @@ async def set_capture_light(action: str, run_id: str, pattern: str | None, lease
             if result["status"] == "applied":
                 state = result["control_state"] or {}
                 if action == "end" and "capture_light_run_id" in state and state["capture_light_run_id"] is None:
-                    return
-                if action != "end" and state.get("capture_light_run_id") == run_id and state.get("light") and state.get("light_pattern") == pattern:
-                    return
+                    return None
+                if (action != "end" and state.get("capture_light_run_id") == run_id and state.get("light")
+                    and state.get("light_pattern") == pattern and (state.get("light_pct") or 0) > 0):
+                    if action == "begin" and lighting["white_supported"] and state.get("light_set_pct") != state["light_pct"]:
+                        raise RuntimeError("lighting_state_mismatch")
+                    return state["light_pct"]
                 raise RuntimeError("lighting_state_mismatch")
             if result["status"] == "rejected":
                 raise RuntimeError(result["ack_reason"] or "lighting_rejected")

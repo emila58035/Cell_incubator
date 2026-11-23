@@ -28,6 +28,7 @@ struct TelemetrySample {
   uint32_t heaterDuty;
   uint32_t uptimeS;
   uint8_t lightBrightness;
+  uint8_t lightSetBrightness;
   uint8_t lightPattern;
   uint8_t flags;
   uint8_t fanPower;
@@ -119,6 +120,7 @@ class TelemetryClient {
     CommandSetHeater,
     CommandSetLight,
     CommandSetLightPattern,
+    CommandSetLightBrightness,
     CommandSetFan,
     CommandSetValve,
     CommandBeginCaptureLight,

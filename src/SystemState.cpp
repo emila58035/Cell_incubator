@@ -16,7 +16,7 @@ SystemState::SystemState()
       heaterDuty(0),
       heatingEnabled(true),
       lightEnabled(false),
-      lightBrightness(0),
+      lightBrightness(100),
       lightPattern(LightPattern::Up),
       fanEnabled(false),
       fanPower(0),

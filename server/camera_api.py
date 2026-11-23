@@ -30,14 +30,17 @@ class ScheduleUpdate(BaseModel):
     interval_s: int = Field(default=600, ge=1, strict=True)
     mode: Literal["ordinary", "dpc"] | None = None
     full_light: bool | None = Field(default=None, strict=True)
+    dpc_color: Literal["green", "white"] | None = None
 
 
 class RunRequest(BaseModel):
     mode: Literal["ordinary", "dpc"]
     full_light: bool = Field(default=False, strict=True)
+    dpc_color: Literal["green", "white"] = "green"
 
 
 DPC_PATTERNS = ("UP", "DOWN", "LEFT", "RIGHT")
+WHITE_DPC_PATTERNS = tuple("WHITE_" + pattern for pattern in DPC_PATTERNS)
 
 
 class PhotoDelete(BaseModel):
@@ -79,6 +82,7 @@ class CameraAPI:
         self.schedule_enabled = False
         self.schedule_mode = "ordinary"
         self.schedule_full_light = False
+        self.schedule_dpc_color = "green"
         self.interval_s = 600
         self.next_due: float | None = None
         self.worker: asyncio.Task | None = None
@@ -154,25 +158,33 @@ class CameraAPI:
             conn.execute("CREATE TABLE IF NOT EXISTS dpc_sequences (sequence_id TEXT PRIMARY KEY, status TEXT NOT NULL, created_at REAL NOT NULL, finished_at REAL, reason TEXT)")
             conn.execute("CREATE TABLE IF NOT EXISTS camera_runs (run_id TEXT PRIMARY KEY, source TEXT NOT NULL, "
                          "mode TEXT NOT NULL, status TEXT NOT NULL, created_at REAL NOT NULL, finished_at REAL, reason TEXT)")
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(camera_runs)")}
+            if "dpc_color" not in columns:
+                conn.execute("ALTER TABLE camera_runs ADD COLUMN dpc_color TEXT")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_camera_captures_run ON camera_captures(run_id)")
             columns = {row[1] for row in conn.execute("PRAGMA table_info(camera_schedule)")}
             if "mode" not in columns:
                 conn.execute("ALTER TABLE camera_schedule ADD COLUMN mode TEXT NOT NULL DEFAULT 'ordinary'")
             if "full_light" not in columns:
                 conn.execute("ALTER TABLE camera_schedule ADD COLUMN full_light INTEGER NOT NULL DEFAULT 0")
-            conn.execute("INSERT OR IGNORE INTO camera_runs SELECT sequence_id, 'manual', 'dpc', status, "
-                         "created_at, finished_at, reason FROM dpc_sequences")
-            conn.execute("INSERT OR IGNORE INTO camera_runs SELECT task_id, source, 'ordinary', status, "
+            if "dpc_color" not in columns:
+                conn.execute("ALTER TABLE camera_schedule ADD COLUMN dpc_color TEXT NOT NULL DEFAULT 'green'")
+            conn.execute("INSERT OR IGNORE INTO camera_runs (run_id, source, mode, status, created_at, finished_at, reason) "
+                         "SELECT sequence_id, 'manual', 'dpc', status, created_at, finished_at, reason FROM dpc_sequences")
+            conn.execute("INSERT OR IGNORE INTO camera_runs (run_id, source, mode, status, created_at, finished_at, reason) "
+                         "SELECT task_id, source, 'ordinary', status, "
                          "created_at, finished_at, reason FROM camera_captures WHERE run_id IS NULL "
                          "AND dpc_sequence_id IS NULL AND source IN ('manual', 'scheduled')")
             conn.execute("UPDATE camera_captures SET run_id = COALESCE(dpc_sequence_id, task_id) WHERE run_id IS NULL")
+            conn.execute("UPDATE camera_runs SET dpc_color='green' WHERE mode='dpc' AND dpc_color IS NULL")
             conn.execute("UPDATE camera_runs SET status='failed', finished_at=?, reason='server_restarted' "
                          "WHERE status='running'", (now,))
-            row = conn.execute("SELECT enabled, interval_s, mode, full_light FROM camera_schedule WHERE id = 1").fetchone()
+            row = conn.execute("SELECT enabled, interval_s, mode, full_light, dpc_color FROM camera_schedule WHERE id = 1").fetchone()
         self.schedule_enabled = bool(row["enabled"])
         self.interval_s = row["interval_s"]
         self.schedule_mode = row["mode"]
         self.schedule_full_light = bool(row["full_light"])
+        self.schedule_dpc_color = row["dpc_color"]
         if self.photos_dir.is_dir():
             for partial in self.photos_dir.glob("*.part"):
                 partial.unlink()
@@ -214,7 +226,7 @@ class CameraAPI:
             # Keep the original phase, but collapse missed intervals to one attempt.
             intervals = int((now - self.next_due) // self.interval_s) + 1
             self.next_due += intervals * self.interval_s
-            await self.begin_run("scheduled", self.schedule_mode, self.schedule_full_light)
+            await self.begin_run("scheduled", self.schedule_mode, self.schedule_full_light, self.schedule_dpc_color)
 
     async def schedule(self) -> dict[str, Any]:
         return {
@@ -222,6 +234,7 @@ class CameraAPI:
             "interval_s": self.interval_s,
             "mode": self.schedule_mode,
             "full_light": self.schedule_full_light,
+            "dpc_color": self.schedule_dpc_color,
             "next_capture_at": (
                 self.wall_clock() + self.next_due - self.monotonic()
                 if self.next_due is not None else None
@@ -234,20 +247,22 @@ class CameraAPI:
         changed_interval = payload.interval_s != self.interval_s
         mode = payload.mode if payload.mode is not None else self.schedule_mode
         full_light = payload.full_light if payload.full_light is not None else self.schedule_full_light
+        dpc_color = payload.dpc_color if payload.dpc_color is not None else self.schedule_dpc_color
         with self.connection() as conn, conn:
             conn.execute(
-                "UPDATE camera_schedule SET enabled = ?, interval_s = ?, mode = ?, full_light = ? WHERE id = 1",
-                (int(payload.enabled), payload.interval_s, mode, int(full_light)),
+                "UPDATE camera_schedule SET enabled = ?, interval_s = ?, mode = ?, full_light = ?, dpc_color = ? WHERE id = 1",
+                (int(payload.enabled), payload.interval_s, mode, int(full_light), dpc_color),
             )
         self.schedule_enabled = payload.enabled
         self.interval_s = payload.interval_s
         self.schedule_mode = mode
         self.schedule_full_light = full_light
+        self.schedule_dpc_color = dpc_color
         if not payload.enabled:
             self.next_due = None
         elif not was_enabled:
             self.next_due = self.monotonic() + self.interval_s
-            await self.begin_run("scheduled", self.schedule_mode, self.schedule_full_light)
+            await self.begin_run("scheduled", self.schedule_mode, self.schedule_full_light, self.schedule_dpc_color)
         elif changed_interval:
             self.next_due = self.monotonic() + self.interval_s
         return await self.schedule()
@@ -335,7 +350,8 @@ class CameraAPI:
         if request.headers.get("x-requested-with") != "dashboard":
             raise HTTPException(403, "missing control request header")
 
-    async def begin_run(self, source: Literal["manual", "scheduled"], mode: str, full_light: bool = False) -> str:
+    async def begin_run(self, source: Literal["manual", "scheduled"], mode: str,
+                        full_light: bool = False, dpc_color: str = "green") -> str:
         run_id = str(uuid.uuid4())
         reason = self.check_camera()
         if self.lighting_run_id is not None and reason is None:
@@ -343,8 +359,10 @@ class CameraAPI:
         now = self.wall_clock()
         status = ("skipped" if source == "scheduled" else "failed") if reason else "running"
         with self.connection() as conn, conn:
-            conn.execute("INSERT INTO camera_runs VALUES (?, ?, ?, ?, ?, ?, ?)",
-                         (run_id, source, mode, status, now, now if reason else None, reason))
+            conn.execute("INSERT INTO camera_runs (run_id, source, mode, dpc_color, status, created_at, finished_at, reason) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (run_id, source, mode, dpc_color if mode == "dpc" else None,
+                          status, now, now if reason else None, reason))
             if mode == "ordinary":
                 conn.execute(
                     "INSERT INTO camera_captures (task_id, device_id, source, status, created_at, finished_at, reason, run_id, light_pattern) "
@@ -360,7 +378,7 @@ class CameraAPI:
 
         if mode == "dpc" or full_light:
             self.lighting_run_id = run_id
-            self.lighting_task = asyncio.create_task(self.run_with_lighting(run_id, mode))
+            self.lighting_task = asyncio.create_task(self.run_with_lighting(run_id, mode, dpc_color))
         elif not await self.dispatch_frame(run_id) and source == "manual":
             raise HTTPException(503, {"run_id": run_id, "task_id": run_id, "reason": "camera_disconnected"})
         return run_id
@@ -383,7 +401,7 @@ class CameraAPI:
 
     async def start_run(self, payload: RunRequest, request: Request) -> dict[str, Any]:
         self.require_dashboard(request)
-        return await self.run_result(await self.begin_run("manual", payload.mode, payload.full_light))
+        return await self.run_result(await self.begin_run("manual", payload.mode, payload.full_light, payload.dpc_color))
 
     async def capture(self) -> dict[str, Any]:
         return await self.task(await self.begin_run("manual", "ordinary"))
@@ -397,15 +415,22 @@ class CameraAPI:
         run_id = await self.begin_run("manual", "dpc")
         return {"sequence_id": run_id, "status": "running"}
 
-    async def run_with_lighting(self, run_id: str, mode: str) -> None:
+    async def run_with_lighting(self, run_id: str, mode: str, dpc_color: str) -> None:
         reason = None
         patterns = DPC_PATTERNS if mode == "dpc" else ("FULL",)
+        if mode == "dpc" and dpc_color == "white":
+            patterns = WHITE_DPC_PATTERNS
         task_id = run_id if mode == "ordinary" else None
         camera_socket = self.socket
         lease_s = min(3600, math.ceil(self.task_timeout_s) + self.heartbeat_timeout_s + 15)
+        capture_brightness = None
         try:
             for step, pattern in enumerate(patterns):
-                await self.capture_light("begin" if step == 0 else "step", run_id, pattern, lease_s)
+                actual_brightness = await self.capture_light("begin" if step == 0 else "step", run_id, pattern, lease_s)
+                if step == 0:
+                    capture_brightness = actual_brightness
+                elif actual_brightness != capture_brightness:
+                    raise RuntimeError("lighting_state_mismatch")
                 camera_issue = self.check_camera()
                 if camera_issue or self.socket is not camera_socket:
                     raise RuntimeError(camera_issue or "camera_disconnected")
@@ -683,7 +708,7 @@ class CameraAPI:
         items = []
         with self.connection() as conn:
             total = conn.execute(f"SELECT COUNT(*) FROM ({groups})").fetchone()[0]
-            rows = conn.execute(f"SELECT g.*, r.mode, r.source, r.status, r.created_at FROM ({groups}) g "
+            rows = conn.execute(f"SELECT g.*, r.mode, r.dpc_color, r.source, r.status, r.created_at FROM ({groups}) g "
                                 "LEFT JOIN camera_runs r USING (run_id) "
                                 "ORDER BY g.last_photo_at DESC, g.run_id DESC LIMIT ? OFFSET ?",
                                 (page_size, (page - 1) * page_size)).fetchall()

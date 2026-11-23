@@ -30,6 +30,7 @@ constexpr bool HeaterPwmActiveLow = false;
 
 constexpr int LightDataPin = 38;
 constexpr uint8_t LightPixelBrightness = 100;
+constexpr uint8_t LightBrightnessStep = 5;
 constexpr uint8_t LightPixelGreenLevel = 255;
 
 constexpr int FanOutputPin = 47;

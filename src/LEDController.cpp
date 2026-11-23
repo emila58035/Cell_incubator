@@ -84,7 +84,6 @@ uint16_t xy(uint8_t x, uint8_t y) { return y * 16 + x; }
 void LEDController::begin(SystemState &state) {
   state.lightEnabled = false;
   strip_.begin();
-  strip_.setBrightness(Config::LightPixelBrightness);
   strip_.clear();
   strip_.show();
   Serial.printf("[LIGHT] 16x16 WS2812 GPIO%d, startup=OFF\n",
@@ -92,22 +91,26 @@ void LEDController::begin(SystemState &state) {
 }
 
 void LEDController::update(const SystemState &state) {
-  const bool enabled = state.effectiveLightEnabled();
+  const uint8_t brightness = state.effectiveLightBrightness();
   const LightPattern pattern = state.effectiveLightPattern();
-  if (enabled_ == enabled && pattern_ == pattern) return;
-  enabled_ = enabled;
+  if (brightness_ == brightness && pattern_ == pattern) return;
+  brightness_ = brightness;
   pattern_ = pattern;
   strip_.clear();
-  if (enabled_) {
-    if (pattern_ == LightPattern::Full) {
+  strip_.setBrightness((Config::LightPixelBrightness * brightness + 50) / 100);
+  if (brightness > 0) {
+    if (pattern == LightPattern::Full) {
       strip_.fill(strip_.Color(255, 255, 255));
     } else {
-      const uint32_t color = strip_.Color(0, Config::LightPixelGreenLevel, 0);
+      const bool white = pattern >= LightPattern::WhiteUp;
+      const uint32_t color = white ? strip_.Color(255, 255, 255)
+                                   : strip_.Color(0, Config::LightPixelGreenLevel, 0);
       const char *const *rows[] = {LED_UP, LED_DOWN, LED_LEFT, LED_RIGHT};
-      const auto pattern = rows[static_cast<uint8_t>(pattern_)];
+      const auto mask = rows[static_cast<uint8_t>(pattern) -
+                             (white ? static_cast<uint8_t>(LightPattern::WhiteUp) : 0)];
       for (uint8_t y = 0; y < 16; ++y)
         for (uint8_t x = 0; x < 16; ++x)
-          if (pattern[y][x] == '1') strip_.setPixelColor(xy(x, y), color);
+          if (mask[y][x] == '1') strip_.setPixelColor(xy(x, y), color);
     }
   }
   strip_.show();

@@ -58,7 +58,7 @@ commands = []
 device_errors = []
 sample = {"device_id": "browser-device", "temperature":37.02, "temperature_ok":True, "humidity":55.3, "humidity_ok":True,
           "co2":51000, "co2_ok":True, "co2_available":True, "target_temperature":37.0, "heater_on":True, "heater_pwm":128,
-          "light":False, "light_pct":0, "light_pattern":"UP", "fan":True, "fan_pct":60, "valve_enabled":True, "valve":False,
+          "light":False, "light_pct":0, "light_set_pct":100, "light_pattern":"UP", "fan":True, "fan_pct":60, "valve_enabled":True, "valve":False,
           "rssi":-57, "heap_int":120000, "firmware_version":"browser-test"}
 
 
@@ -66,6 +66,8 @@ def simulated_device():
     try:
         with connect(base.replace("http:", "ws:") + "/api/v1/device-stream", additional_headers={"Authorization": "Bearer " + token}) as ws:
             assert json.loads(ws.recv())["type"] == "connected"
+            ws.send(json.dumps({"type":"hello", "light_controls_v2":True}))
+            assert json.loads(ws.recv())["type"] == "hello_ack"
             ws.send(json.dumps({"type":"telemetry", **sample}))
             ready.set()
             while not stop.is_set():
@@ -80,8 +82,11 @@ def simulated_device():
                 if command == "set_temperature":
                     sample["target_temperature"] = params["value"]
                 elif command == "set_light":
-                    sample["light"] = params["enabled"] and params["brightness"] > 0
-                    sample["light_pct"] = 100 if sample["light"] else 0
+                    sample["light"] = params["enabled"] and params.get("brightness", 100) > 0
+                    sample["light_pct"] = sample["light_set_pct"] if sample["light"] else 0
+                elif command == "set_light_brightness":
+                    sample["light_set_pct"] = params["value"]
+                    sample["light_pct"] = params["value"] if sample["light"] else 0
                 elif command == "set_light_pattern":
                     sample["light_pattern"] = params["pattern"]
                 elif command == "set_fan":
@@ -94,7 +99,7 @@ def simulated_device():
                 else:
                     sample["valve_enabled"] = params["enabled"]
                 control_state = {key: sample[key] for key in ("target_temperature", "heater_on", "heater_pwm",
-                                 "light", "light_pct", "light_pattern", "fan", "fan_pct", "valve_enabled", "valve")}
+                                 "light", "light_pct", "light_set_pct", "light_pattern", "fan", "fan_pct", "valve_enabled", "valve")}
                 ws.send(json.dumps({"type":"command_ack", "command_id":message["command_id"],
                                     "status":"applied", "control_state":control_state}))
     except Exception as exc:
@@ -133,6 +138,7 @@ try:
         page.route("**/api/v1/camera/lighting", lambda route: route.fulfill(json=lighting))
         page.wait_for_function("document.getElementById('lightToggle').disabled")
         assert page.locator("#lightPatternSelect").is_disabled()
+        assert page.locator("#lightBrightnessRange").is_disabled()
         assert page.locator("#lightState").inner_text() == "拍照占用"
         assert page.locator("#heaterToggle").is_enabled()
         lighting["locked"] = False
@@ -184,18 +190,30 @@ try:
         page.evaluate("sample => renderLatest(sample)", stale_sample)
         assert page.locator("#targetTemperature").text_content() == "38.5"
         command_count = len(commands)
-        page.locator("#lightPatternSelect").select_option("FULL")
+        page.evaluate("renderLatest({...state.latest, light_controls_v2:false})")
+        assert page.locator("#lightBrightnessForm").is_hidden()
+        assert page.locator("#whiteLightPatterns").is_disabled()
+        page.evaluate("refresh()")
+        page.wait_for_function("state.latest.light_controls_v2")
+        page.locator("#lightPatternSelect").select_option("WHITE_LEFT")
         page.evaluate("refresh()")
         page.wait_for_function("!state.refreshing")
-        assert page.locator("#lightPatternSelect").input_value() == "FULL"
+        assert page.locator("#lightPatternSelect").input_value() == "WHITE_LEFT"
         assert len(commands) == command_count
         page.locator("#lightPatternForm button").click()
-        page.wait_for_function("document.getElementById('lightValue').textContent === 'FULL'")
-        assert commands[-1]["command"] == "set_light_pattern" and commands[-1]["params"] == {"pattern":"FULL"}
+        page.wait_for_function("document.getElementById('lightValue').textContent === '白左'")
+        assert commands[-1]["command"] == "set_light_pattern" and commands[-1]["params"] == {"pattern":"WHITE_LEFT"}
         assert page.evaluate("!state.dirty.has('lightPattern')")
+        command_count = len(commands)
+        page.locator("#lightBrightnessRange").fill("40")
+        assert page.locator("#lightBrightnessValue").inner_text() == "40%"
+        assert len(commands) == command_count
+        page.locator("#lightBrightnessForm button").click()
+        page.wait_for_function("state.latest.light_set_pct === 40")
+        assert sample["light_pct"] == 0
         page.locator("#lightToggle").click()
         page.wait_for_function("document.getElementById('lightToggle').textContent === '关闭照明'")
-        assert sample["light"] is True
+        assert sample["light"] is True and sample["light_pct"] == 40
         for power in (0, 5, 60, 100):
             command_count = len(commands)
             page.locator("#fanPowerInput").fill(str(power))
