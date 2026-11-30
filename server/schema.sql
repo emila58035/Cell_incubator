@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS camera_schedule (
   interval_s INTEGER NOT NULL DEFAULT 600 CHECK (interval_s >= 1),
   mode TEXT NOT NULL DEFAULT 'ordinary',
   full_light INTEGER NOT NULL DEFAULT 0,
+  light_pattern TEXT,
   dpc_color TEXT NOT NULL DEFAULT 'green'
 );
 

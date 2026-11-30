@@ -177,7 +177,7 @@ async def main_async(root: Path, base: str, process: subprocess.Popen) -> None:
         await ws.send(json.dumps({"type": "heartbeat", "busy": False}))
         await ws.recv()
 
-        status, result = await http("PUT", "/api/v1/camera/schedule", {"enabled": True, "interval_s": 2})
+        status, result = await http("PUT", "/api/v1/camera/schedule", {"enabled": True, "interval_s": 2, "light_pattern": "RIGHT"})
         check("schedule configuration prepared for restart", status == 200 and result["enabled"] is True)
 
         status, pending = await http("POST", "/api/v1/camera/captures")
@@ -191,7 +191,7 @@ async def main_async(root: Path, base: str, process: subprocess.Popen) -> None:
         status, result = await http("GET", "/api/v1/camera/schedule")
         check(
             "enabled schedule configuration survives restart",
-            status == 200 and result["enabled"] is True and result["interval_s"] == 2,
+            status == 200 and result["enabled"] is True and result["interval_s"] == 2 and result["light_pattern"] == "RIGHT",
         )
         startup_skipped = await db_rows(
             "SELECT status, reason FROM camera_captures WHERE source = 'scheduled' "

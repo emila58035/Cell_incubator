@@ -95,9 +95,6 @@ async def run(base: str) -> None:
             await receive(esp, "hello_ack")
             assert not (await request("/lighting"))["white_supported"]
             assert await asyncio.to_thread(request_light, base, brightness=40) == 409
-            await esp.send(json.dumps({"type": "hello", "capture_light": True, "light_controls_v2": True}))
-            await receive(esp, "hello_ack")
-            assert (await request("/lighting"))["white_supported"]
             normal_light = {"light": False, "light_pct": 0, "light_pattern": "FULL", "light_set_pct": 40}
 
             async def ack(command, run_id, pattern, brightness=40):
@@ -153,14 +150,14 @@ async def run(base: str) -> None:
                     await asyncio.sleep(0.05)
                 raise AssertionError(result)
 
-            async def complete_full(run_id, source, fail=False):
+            async def complete_lit(run_id, source, pattern="FULL", fail=False):
                 begin = await receive(esp, "command")
                 assert begin["command"] == "capture_light"
-                assert (begin["params"]["action"], begin["params"]["pattern"]) == ("begin", "FULL")
+                assert (begin["params"]["action"], begin["params"]["pattern"]) == ("begin", pattern)
                 assert begin["params"]["run_id"] == run_id
                 await no_message(camera)
                 assert await asyncio.to_thread(request_light, base) == 409
-                await ack(begin, run_id, "FULL")
+                await ack(begin, run_id, pattern)
                 frame = await receive(camera, "capture")
                 if fail:
                     await camera.send(json.dumps({"type": "capture_status", "task_id": frame["task_id"],
@@ -175,12 +172,23 @@ async def run(base: str) -> None:
                 await ack(end, None, None)
                 result = await wait_result(run_id)
                 assert result["mode"] == "ordinary" and result["source"] == source
-                assert [step["pattern"] for step in result["steps"]] == ["FULL"]
+                assert [step["pattern"] for step in result["steps"]] == [pattern]
                 assert result["status"] == ("failed" if fail else "completed"), result
                 assert result["completed_count"] == (0 if fail else 1)
                 assert not (await request("/lighting"))["locked"]
 
-            ordinary = await request("/runs", {"mode": "ordinary"}, "POST", 201)
+            unsupported = await request("/runs", {"mode": "ordinary", "light_pattern": "WHITE_LEFT"}, "POST", 201)
+            await no_message(camera)
+            end = await receive(esp, "command")
+            assert end["params"]["action"] == "end"
+            await ack(end, None, None)
+            assert (await wait_result(unsupported["run_id"]))["reason"] == "lighting_upgrade_required"
+            await esp.send(json.dumps({"type": "hello", "capture_light": True, "light_controls_v2": True}))
+            await receive(esp, "hello_ack")
+            assert (await request("/lighting"))["white_supported"]
+            await request("/runs", {"mode": "ordinary", "light_pattern": "INVALID"}, "POST", 400)
+            await request("/schedule", {"enabled": False, "light_pattern": "INVALID"}, "PUT", 400)
+            ordinary = await request("/runs", {"mode": "ordinary", "light_pattern": None, "full_light": True}, "POST", 201)
             frame = await receive(camera, "capture")
             await no_message(esp)
             assert await asyncio.to_thread(request_light, base) == 200
@@ -192,13 +200,28 @@ async def run(base: str) -> None:
             assert (await wait_result(ordinary["run_id"]))["status"] == "completed"
 
             full = await request("/runs", {"mode": "ordinary", "full_light": True}, "POST", 201)
-            await complete_full(full["run_id"], "manual", fail=True)
+            await complete_lit(full["run_id"], "manual", fail=True)
+            for pattern in ("UP", "DOWN", "LEFT", "RIGHT", "FULL", "WHITE_UP", "WHITE_DOWN", "WHITE_LEFT", "WHITE_RIGHT"):
+                selected = await request("/runs", {"mode": "ordinary", "light_pattern": pattern,
+                                                   "full_light": True}, "POST", 201)
+                await complete_lit(selected["run_id"], "manual", pattern)
+            failed = await request("/runs", {"mode": "ordinary", "light_pattern": "WHITE_RIGHT"}, "POST", 201)
+            await complete_lit(failed["run_id"], "manual", "WHITE_RIGHT", fail=True)
             assert (await request("/schedule"))["full_light"] is False
             await request("/schedule", {"enabled": True, "interval_s": 600, "full_light": True}, "PUT")
             full = (await request("/status"))["current_run"]
-            await complete_full(full["run_id"], "scheduled")
+            await complete_lit(full["run_id"], "scheduled")
             await request("/schedule", {"enabled": False, "interval_s": 600}, "PUT")
             assert (await request("/schedule"))["full_light"] is True
+            assert (await request("/schedule"))["light_pattern"] == "FULL"
+            await request("/schedule", {"enabled": True, "interval_s": 600,
+                                        "light_pattern": "LEFT", "full_light": True}, "PUT")
+            selected = (await request("/status"))["current_run"]
+            await complete_lit(selected["run_id"], "scheduled", "LEFT")
+            saved = await request("/schedule", {"enabled": False, "interval_s": 600}, "PUT")
+            assert saved["light_pattern"] == "LEFT" and saved["full_light"] is False
+            cleared = await request("/schedule", {"enabled": False, "light_pattern": None, "full_light": True}, "PUT")
+            assert cleared["light_pattern"] is None and cleared["full_light"] is False
 
             manual = await request("/dpc", {}, "POST")
             result = await complete_dpc(manual["sequence_id"], "manual")
@@ -305,6 +328,8 @@ def main() -> None:
         database = root / "data.db"
         with closing(sqlite3.connect(database)) as conn:
             schema = (SERVER_DIR / "schema.sql").read_text(encoding="utf-8")
+            schema = schema.replace("  full_light INTEGER NOT NULL DEFAULT 0,\n  light_pattern TEXT,\n",
+                                    "  full_light INTEGER NOT NULL DEFAULT 0,\n")
             schema = schema.replace(",\n  run_id TEXT\n", "\n")
             schema = schema.replace("  dpc_color TEXT,\n", "").replace(",\n  dpc_color TEXT NOT NULL DEFAULT 'green'\n", "\n")
             schema = schema.replace(",\n  mode TEXT NOT NULL DEFAULT 'ordinary',\n  full_light INTEGER NOT NULL DEFAULT 0\n", "\n")

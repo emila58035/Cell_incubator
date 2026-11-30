@@ -304,9 +304,9 @@ Serial.printf("[CO2] Reading OK: %lu ppm ...", scaledPpm);   // 打印成 ppm，
 - 相机发送 `{"type":"capture_status","task_id":"...","status":"capturing"}`，再发送 `uploading`，服务器各返回 `capture_status_ack`；失败时发送 `failed` 和 `reason`。
 - 相机单次 `POST /api/v1/camera/captures/{task_id}/image?captured_at=<Unix秒，可带小数>`，Bearer 鉴权，正文为原始图片字节，`Content-Type` 为 `image/jpeg` 或 `image/png`。无需 multipart 依赖。
 - 保存成功为 `201`，返回照片编号、拍摄时间、文件名和 `file_url`。服务器保存后才将任务置为 `completed`；相机不能自行报告完成。
-- `POST /api/v1/camera/runs` 接收 `{"mode":"ordinary"}` 或 `{"mode":"dpc","dpc_color":"white"}`，需带 `X-Requested-With: dashboard`。DPC 光色为 `green` 或 `white`，默认绿光。`GET /api/v1/camera/runs/{run_id}` 查询状态、进度和原图。
+- `POST /api/v1/camera/runs` 接收 `{"mode":"ordinary","light_pattern":"LEFT"}` 或 `{"mode":"dpc","dpc_color":"white"}`，需带 `X-Requested-With: dashboard`。普通拍摄的 `light_pattern` 为 `null` 时使用当前照明，可指定 `UP/DOWN/LEFT/RIGHT/FULL/WHITE_UP/WHITE_DOWN/WHITE_LEFT/WHITE_RIGHT`。DPC 光色为 `green` 或 `white`，默认绿光。`GET /api/v1/camera/runs/{run_id}` 查询状态、进度和原图。
 - `GET /api/v1/camera/status` 返回相机与照明状态、当前任务及最近任务；`GET /api/v1/camera/captures/{task_id}` 返回单张状态。
-- `GET /api/v1/camera/schedule` 返回开关、间隔、模式、DPC 光色和下次触发时间。`PUT` 保存计划，启用时立即尝试一次，忙或相机离线记为 `skipped`。旧定时计划的 DPC 光色迁移为绿光。
+- `GET /api/v1/camera/schedule` 返回开关、间隔、模式、普通拍摄照明 `light_pattern`、DPC 光色和下次触发时间。`PUT` 保存计划，启用时立即尝试一次，忙或相机离线记为 `skipped`。旧 FULL 计划迁移为 `light_pattern:"FULL"`，旧定时计划的 DPC 光色迁移为绿光。
 - `GET /api/v1/camera/gallery?page=1&page_size=12` 按拍照任务分页。旧 `/photos` 接口仍按单张分页。
 - `GET /api/v1/camera/photos/{photo_id}` 获取照片信息；`GET /api/v1/camera/photos/{photo_id}/file` 显示原图，加 `?download=true` 下载原图。
 - `GET /api/v1/camera/photos?page=1&page_size=12` 按拍摄时间、照片编号倒序分页，返回 `items/total/page/page_size`，每页最多 100 张；`GET /api/v1/camera/photos/latest` 返回最新照片信息，无照片返回 JSON `null`。
@@ -318,7 +318,9 @@ Serial.printf("[CO2] Reading OK: %lu ppm ...", scaledPpm);   // 打印成 ppm，
 
 首页底部显示最新照片和相机入口。`/camera.html` 的「立即拍摄」和「定时计划」各自选择拍照模式，结果区显示当前任务及方向进度。历史相册每页 12 个任务，DPC 的原图归在同一组，可单独预览、下载或删除。
 
-普通模式默认使用现场照明，可勾选「拍摄时打开 FULL 照明」（`full_light`）。临时 FULL 与绿光、白光 DPC 均以拍摄开始时的设定亮度运行，收到图案和亮度确认后才触发相机，结束时恢复原开关、图案和亮度。灯板离线时，使用现场照明的普通拍照仍可运行。升级顺序为服务端、固件。
+普通模式默认使用当前照明，立即拍摄和定时计划均可从「拍摄照明」下拉框选择绿光四方向、全白（FULL）或白光四方向。指定照明与绿光、白光 DPC 均以拍摄开始时的设定亮度运行，收到图案和亮度确认后才触发相机，结束时恢复原开关、图案和亮度。灯板离线时，使用当前照明的普通拍照仍可运行。已有照明固件无需因本次下拉框改动升级；白光方向仍需固件支持。
+
+接口保留 `full_light` 兼容旧请求：显式传入 `light_pattern`（包括 `null`）时以新字段为准；未传入时，`full_light:true` 对应 FULL，`false` 对应当前照明。定时更新若两者均未传入则保留原照明设置；返回的 `full_light` 仅在所选模式为 FULL 时为 `true`。
 
 详情可放大、旋转 90°、水平翻转、按左右或上下两侧对称裁剪。调整仅在浏览器查看中生效，关闭后不保存，下载始终为原文件。图库直接使用原图缩小显示，不生成独立缩略图。页面支持浅色和深色主题，以及手机布局。
 
