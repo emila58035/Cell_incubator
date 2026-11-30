@@ -89,7 +89,7 @@ input[type="number"] { width:106px; } input[type="range"] { padding:0; width:100
 const $ = (id) => document.getElementById(id);
 const fmt = (v, digits = 1) => v == null || !Number.isFinite(Number(v)) ? "--" : Number(v).toFixed(digits);
 const dateText = (ts) => new Date(ts * 1000).toLocaleString("zh-CN", { hour12:false });
-const RANGES = [["1 小时",1],["6 小时",6],["24 小时",24],["7 天",168]];
+const RANGES = [["1 小时",1],["6 小时",6],["24 小时",24],["3 天",72],["7 天",168]];
 const state = { device:null, latest:null, hours:1, custom:null, zoom:null, busy:new Set(), dirty:new Set(), submitted:new Map(), cache:new Map(), history:null, loading:false, generation:0, controller:null, ticks:0, refreshing:false };
 const charts = [
   { id:"chartTemp", series:[{ key:"temperature", label:"温度", color:"--temp", unit:"℃", digits:2 },{ key:"target_temperature", label:"目标", color:"--muted", unit:"℃", digits:1, dash:true }] },
