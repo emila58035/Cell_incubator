@@ -1,6 +1,6 @@
 # Incubator telemetry server
 
-服务器端：接收培养箱上报、持久化、提供看板和 WebSocket 远程控制。**固件不在本目录**（固件在 `../src/`）。
+服务器端：接收培养箱上报、持久化、提供看板和 WebSocket 远程控制。**固件不在本目录**（固件在 `../firmware/src/`）。
 两者与本文冲突时，**以本文与代码为准**（本文是这几份文件里唯一经过实测的）。
 
 ---
@@ -261,7 +261,7 @@ Serial.printf("[CO2] Reading OK: %lu ppm ...", scaledPpm);   // 打印成 ppm，
 * `/api/v1/telemetry`：`limit_req 20r/m` + `burst=10` + `client_max_body_size 4k` + `limit_except POST`
 * Pydantic 范围校验 + 字段长度上限（`device_id` ≤64、`firmware_version` ≤32）
 * FastAPI 只绑 `127.0.0.1`；`/docs` 全关
-* `devices.json`、`certs/*.key`、`secrets.ini`、`src/ServerCaCert.h` 全部不进仓库
+* `devices.json`、`certs/*.key`、`secrets.ini`、`firmware/src/ServerCaCert.h` 全部不进仓库
 
 ---
 

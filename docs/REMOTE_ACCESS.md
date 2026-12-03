@@ -16,11 +16,11 @@
 | HTTPS 入口 | ✅ **已上线** | `https://175.24.182.190/` 可访问，自签 IP 证书，Basic Auth 生效 |
 | 看板与远程控制 | ✅ **本机已实现** | 看板控制接口、设备 WSS 长连接和命令回执已加入；服务器上传与实机联调待进行 |
 | 数据链路 | ⬜ **空管道** | 看板显示"尚无设备上报"，因为**没有任何设备在上报** |
-| 单片机端（温控本体） | ✅ 已开发完成 | 未接入联网模块时：`pio run` SUCCESS，Flash 477,781 B / 1,441,792 B（33.1%），RAM 39,548 B（12.1%） |
-| 单片机端（联网模块） | ✅ **已编码 + 已烧录** | 并发模型按方案 1 实现（§6.3）；`pio run` SUCCESS，Flash **1,123,477 B / 2,097,152 B（53.6%）**，RAM 58,612 B（17.9%）。2026-09-19 首次实机烧录并抓到完整启动日志（§7.2）；**尚未联调**（无真凭据） |
+| 单片机端（温控本体） | ✅ 已开发完成 | 未接入联网模块时：`pio run -d firmware` SUCCESS，Flash 477,781 B / 1,441,792 B（33.1%），RAM 39,548 B（12.1%） |
+| 单片机端（联网模块） | ✅ **已编码 + 已烧录** | 并发模型按方案 1 实现（§6.3）；`pio run -d firmware` SUCCESS，Flash **1,123,477 B / 2,097,152 B（53.6%）**，RAM 58,612 B（17.9%）。2026-09-19 首次实机烧录并抓到完整启动日志（§7.2）；**尚未联调**（无真凭据） |
 | Flash 分区表 | ✅ **已切 8 MB** | `tinyuf2-partitions-8MB.csv` + `board_upload.flash_size = 8MB`；`partitions.bin` 解码核对：`ota_0`@0x10000 / `ota_1`@0x210000 各 2048 KB，`nvs`/`otadata` 偏移未变（§6.8） |
 | 实机（裸板） | ✅ 已接上 | ESP32-S3 v0.2、8 MB flash（eFuse quad）、**8 MB 八线 PSRAM**、MAC `3c:0f:02:dc:f1:84`；CH340K@COM22 与原生 USB 两路均可用（§6.8） |
-| 端到端联调 | ⬜ 未开始 | 实机已就位，只缺真凭据（`secrets.ini`、`src/ServerCaCert.h`） |
+| 端到端联调 | ⬜ 未开始 | 实机已就位，只缺真凭据（`secrets.ini`、`firmware/src/ServerCaCert.h`） |
 
 **当前阻塞**：只剩**真凭据**（设备 Token 与服务器 CA 证书）。实机已接上并完成首次烧录。
 
@@ -348,7 +348,7 @@ echo "$P"
 | 安装脚本 | `bash -n` | 通过 |
 | 行尾/编码 | 逐字节扫描 + `git ls-files --eol` | 全部 LF、无 BOM、`i/lf w/lf` |
 | 部署 | 两次 `setup.sh`（含 `--with-nginx`） | 见 §5.2 |
-| 固件侧未受影响 | 部署后 `pio run` | SUCCESS，数字与部署前**一字不差** |
+| 固件侧未受影响 | 部署后 `pio run -d firmware` | SUCCESS，数字与部署前**一字不差** |
 
 ### 5.2 外部独立验收（从开发机打向公网 IP，不依赖服务器输出）
 
@@ -378,21 +378,21 @@ echo "$P"
 
 ### 6.1 现状
 
-固件（ESP32-S3R8，硬件事实见 §6.8）`src/` 下共 12 个模块（各 `.h`/`.cpp`）+ `main.cpp` + `Config.h` + `NetworkConfig.h` + `User_Setup.h`，全部状态集中在 `struct SystemState`。温控本体已完成；联网模块见 §6.2，2026-09-19 已编码，**未实机验证**。
+固件（ESP32-S3R8，硬件事实见 §6.8）`firmware/src/` 下共 12 个模块（各 `.h`/`.cpp`）+ `main.cpp` + `Config.h` + `NetworkConfig.h` + `User_Setup.h`，全部状态集中在 `struct SystemState`。温控本体已完成；联网模块见 §6.2，2026-09-19 已编码，**未实机验证**。
 
 联网模块**只需读取 `SystemState`**，不修改 PID / 传感器 / 阀门 / 风扇 / 显示逻辑。
 
 ### 6.2 实际新增（已编码）
 
 ```
-src/NetworkConfig.h        非敏感联网参数（上报周期、超时、任务栈/核/优先级、堆阈值）
-src/WiFiManager.h/.cpp     WiFi STA 状态机 + 指数退避重连（非阻塞）
-src/TelemetryClient.h/.cpp HTTPS 上报 + Bearer 鉴权 + FastAPI 快照
+firmware/src/NetworkConfig.h        非敏感联网参数（上报周期、超时、任务栈/核/优先级、堆阈值）
+firmware/src/WiFiManager.h/.cpp     WiFi STA 状态机 + 指数退避重连（非阻塞）
+firmware/src/TelemetryClient.h/.cpp HTTPS 上报 + Bearer 鉴权 + FastAPI 快照
 （不需要 TimeSync / NTP —— 时间戳由服务器打）
 secrets.ini                gitignore：SSID / 密码 / ServerUrl / DeviceToken
 secrets.example.ini        入库的模板
-src/ServerCaCert.h         gitignore：内嵌的 CA 公钥证书（多行 PEM，不适合走 -D）
-src/ServerCaCert.h.example 入库的模板
+firmware/src/ServerCaCert.h         gitignore：内嵌的 CA 公钥证书（多行 PEM，不适合走 -D）
+firmware/src/ServerCaCert.h.example 入库的模板
 ```
 
 `WiFi` / `HTTPClient` / `WiFiClientSecure` 均为 arduino-esp32 内置，**不新增库依赖**。
@@ -471,7 +471,7 @@ Core 1（loopTask，控制环，永不让出）        Core 0（netTask，新增
 
 ### 6.4 配置注入（2026-09-19 实测；**已从 -D flags 改为 gitignored 头文件**）
 
-凭据放 `src/Secrets.h`（gitignore，模板 `src/Secrets.h.example` 入库），由 `NetworkConfig.h` 用 `__has_include` 引入：
+凭据放 `firmware/src/Secrets.h`（gitignore，模板 `firmware/src/Secrets.h.example` 入库），由 `NetworkConfig.h` 用 `__has_include` 引入：
 
 ```cpp
 #define SECRET_WIFI_SSID "your-2.4GHz-ssid"
@@ -490,14 +490,14 @@ Core 1（loopTask，控制环，永不让出）        Core 0（netTask，新增
 | 用 C 八进制转义 `\"has\040space\"` | ❌ 反斜杠在**编译器看到之前就被吃掉**，ELF 里存成 `has040space`（`\073`/`\043` 同理） |
 | 值里含 `#` 或 `;` | ❌ INI 用 `inline_comment_prefixes=("#", ";")`，值会**从该字符起被截断** |
 
-结论：`-D` 这条路**承载不了含空格的 SSID**，而 WiFi 名带空格是常见情况。头文件没有这些失败模式（与 `src/ServerCaCert.h` 同一机制），而且**不需要任何转义**。`secrets.ini` / `secrets.example.ini` 已退役（`.gitignore` 里仍忽略前者，以防旧文件残留）。
+结论：`-D` 这条路**承载不了含空格的 SSID**，而 WiFi 名带空格是常见情况。头文件没有这些失败模式（与 `firmware/src/ServerCaCert.h` 同一机制），而且**不需要任何转义**。`secrets.ini` / `secrets.example.ini` 已退役（`.gitignore` 里仍忽略前者，以防旧文件残留）。
 
 `NetworkConfig.h` 侧：`#if __has_include("Secrets.h")` → include；随后一串 `#ifndef SECRET_*` 空串兜底，所以克隆后没有该头文件也能编译；空串在固件侧等于“未配置”（只打印一次、不进重试循环）。
-⚠️ 该头文件与 `src/ServerCaCert.h` 一样是在 `namespace NetworkConfig` **内部**被 include 的，**模板里不要再套一层命名空间**。
+⚠️ 该头文件与 `firmware/src/ServerCaCert.h` 一样是在 `namespace NetworkConfig` **内部**被 include 的，**模板里不要再套一层命名空间**。
 
 **验证方式（不依赖构建日志）**：把值编译进镜像后直接在 `firmware.elf` 里搜字符串。实测含空格的测试值走头文件注入 → ELF 里是 `has space`（正确）、`has040space` 缺席，而走 `-D` 时相反。这也是判定“值到底进了没进”的可靠手法。
 
-CA 证书是多行 PEM，同样走头文件：`src/ServerCaCert.h`（gitignore，模板 `.example` 入库）。
+CA 证书是多行 PEM，同样走头文件：`firmware/src/ServerCaCert.h`（gitignore，模板 `.example` 入库）。
 固件只需**CA 公钥证书**，服务器上的 `incubator-ca.key` **绝不进固件**。
 
 #### 取凭据（全部只读）
@@ -523,7 +523,7 @@ sudo cat /etc/incubator/certs/incubator-ca.pem  # 取 CA 公钥（可公开）
 - ⚠️ `devices.json` 里的 `device_id` 必须与 `SECRET_DEVICE_ID` **完全一致**，否则服务器按 `payload.device_id != authed_device` 返回 **403**（实测 `app.py` 的 `POST /api/v1/telemetry`）。
 - 建议（可选）：给裸板单开一个 `device_id`（如 `incubator-dev-001`）+ 单独 token，模拟数据就不会混进 `incubator-001` 的真实记录。
 
-填入两个 **gitignored** 文件（模板均已入库）：`secrets.ini`（← `secrets.example.ini`，注意保留 `\"` 转义形式）与 `src/ServerCaCert.h`（← `src/ServerCaCert.h.example`，PEM 原样粘进 raw string，**不要再套 namespace**）。
+填入两个 **gitignored** 文件（模板均已入库）：`secrets.ini`（← `secrets.example.ini`，注意保留 `\"` 转义形式）与 `firmware/src/ServerCaCert.h`（← `firmware/src/ServerCaCert.h.example`，PEM 原样粘进 raw string，**不要再套 namespace**）。
 
 推荐使用者自己填：凭据不进对话记录、不由协助方写入文件（若要协助方代填，属 AGENTS.md §1 的 🔴 类，需明确授权）。
 
@@ -556,7 +556,7 @@ WiFi.RSSI()      → rssi               NetworkConfig::FirmwareVersion → firmw
 | 服务器不可达 / TLS 失败 | 记录错误码，**下一周期**再试，不加速重试 | 看板 OFFLINE |
 | Token 错误 401 | 打印一次告警并降频重试 | 看板无数据 |
 | 堆不足（< 40 KB 内部堆） | 跳过本轮上报并打印，不冒险触发 OOM 重启（一次 TLS 就要 ~32 KB） | 偶发缺口 |
-| `secrets.ini` / `src/ServerCaCert.h` 缺失（回落到空串） | 打印一次“未配置”后**不再上报**，不进入重试循环 | 看板无数据 |
+| `secrets.ini` / `firmware/src/ServerCaCert.h` 缺失（回落到空串） | 打印一次“未配置”后**不再上报**，不进入重试循环 | 看板无数据 |
 | SSID 为空（WiFi 未配置） | `begin()` 直接停用，`step()` 成为空操作 | 看板无数据 |
 | 载荷超出固定缓冲区 | 丢弃本周期并打印，**不发送被截断的 JSON** | 偶发缺口 |
 | 服务器 5xx / 限流 503 | 丢弃本周期数据 | 短暂缺口 |
@@ -574,7 +574,7 @@ WiFi.RSSI()      → rssi               NetworkConfig::FirmwareVersion → firmw
 | Flash | 477,781 B（**33.1%**） | **1,123,477 B / 2,097,152 B（53.6%）**（8 MB 表，槽 2048 KB） | 相对联网前 +631 KB；关掉 USB CDC 又省回 36.8 KB；余量 **951 KB（46.4%）** |
 | RAM（静态） | 39,548 B（**12.1%**） | 58,612 B / 327,680 B（**17.9%**） | 余量充足（含 12 KB 静态 netTask 栈；关掉 USB CDC 后比联网初版低 18.3 KB） |
 
-**Flash：切了 8 MB 表，余量从 17% 变成 46%**。下面的数字都由 `pio run` 实测：
+**Flash：切了 8 MB 表，余量从 17% 变成 46%**。下面的数字都由 `pio run -d firmware` 实测：
 
 ⚠️ **测量陷阱**：当前的 53.6% 是**空凭据**下的数字，会**低估真实体积**。凭据为空时编译器能把“未配置即返回”折叠掉，把请求路径的对象从静态库里排除掉 —— 同一份代码填上非空凭据后曾实测多出 **35 KB**（1,194,993 B 对 1,159,729 B）。真凭据比测试串更长，实际预期约 **56~57%**。
 
@@ -582,7 +582,7 @@ WiFi.RSSI()      → rssi               NetworkConfig::FirmwareVersion → firmw
 
 对比切表前后（同一份固件，非空凭据）：app 槽 1,408 KB → 2,048 KB，占用 82.9% → **57.0%**，余量 241 KB → **881 KB**。裁剪 cipher suite、`-Os` 这些是**真超限后**的备选，现在用不上了。
 
-结论：**当前 8 MB 表下噪音已消失**。但记住两个约束：OTA 仍要求镜像小于**单个槽**（2048 KB），而 flash 占用仍远大于温控本体时期的 33% —— 后续加字段、加缓存时要继续盯 `pio run` 的分母。另外：当前表**没有 `coredump` 分区**，上电日志会打两遍 `No core dump partition found!`，崩溃拿不到回溯（§6.8 待决策 3）。
+结论：**当前 8 MB 表下噪音已消失**。但记住两个约束：OTA 仍要求镜像小于**单个槽**（2048 KB），而 flash 占用仍远大于温控本体时期的 33% —— 后续加字段、加缓存时要继续盯 `pio run -d firmware` 的分母。另外：当前表**没有 `coredump` 分区**，上电日志会打两遍 `No core dump partition found!`，崩溃拿不到回溯（§6.8 待决策 3）。
 
 **栈落位已用静态分配彻底消除**：netTask 走 `xTaskCreateStaticPinnedToCore` + 静态 `StackType_t[3072]`，缓冲在 `.bss` → 内部 DRAM（预编译 libs 的 `SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY` 未开），所以“栈会不会落 PSRAM”不再是运行时假设，而是编译期确定的。任务启动时还会打印 `esp_ptr_internal(taskStack_)` 供实机核对。这很重要：写 NVS 时 SPI flash 操作会禁用 cache，PSRAM 栈那一刻不可访问。
 
@@ -596,7 +596,7 @@ WiFi.RSSI()      → rssi               NetworkConfig::FirmwareVersion → firmw
 | PSRAM | **8 MB 八线（Octal）** | **实测不可用**（2026-09-19 首次上电）：启动即报 `quad_psram: PSRAM ID read error: 0x00ffffff ... wrong PSRAM line mode` + `psramAddToHeap(): PSRAM not initialized!`，`[BOOT]` 打印 `psram 0 B`。原因是链接了 `qio_qspi`（quad）变体的 `libesp_psram.a`（`compile_commands.json` 里 `qio_qspi` 72 次、`qio_opi` **0** 次）。修法是一行 `board_build.arduino.memory_type = qio_opi`（待决策） |
 | 主控 | 240 MHz | 双核 SMP 成立（`# CONFIG_FREERTOS_UNICORE is not set`），tick 1000 Hz |
 | USB | 双通道：CH340K（UART0）+ 原生 USB | `-DARDUINO_USB_CDC_ON_BOOT=0` + `build_unflags` 移除 board def 的 `=1` → `Serial` 走 **UART0**，日志与监视都用 **COM22**（实测抓到 `[BOOT]`/`[SETTINGS]`/`[NET]` 全部）；上传走 CH340K 自动下载电路 + `--upload-port COM22`，并用 `board_upload.use_1200bps_touch/wait_for_upload_port = false` 关掉 board def 的 1200bps-touch 流程。关掉 USB CDC 顺带省了 Flash 36.8 KB / RAM 18.3 KB |
-| 显示 | ST7789 240×320，MOSI=21 SCLK=40 CS=16 DC=17 BL=15 RST=-1 | 配置收进 `src/User_Setup.h`，由 `build_flags`（`-DUSER_SETUP_LOADED=1` + `-include ${PROJECT_DIR}/src/User_Setup.h`）强制加载；实测启动打印 `[DISPLAY] Size=320 x 240, sprite=READY`（精灵图分配成功，面板实际点亮未验证） |
+| 显示 | ST7789 240×320，MOSI=21 SCLK=40 CS=16 DC=17 BL=15 RST=-1 | 配置收进 `firmware/src/User_Setup.h`，由 `build_flags`（`-DUSER_SETUP_LOADED=1` + `-include ${PROJECT_DIR}/src/User_Setup.h`）强制加载；实测启动打印 `[DISPLAY] Size=320 x 240, sprite=READY`（精灵图分配成功，面板实际点亮未验证） |
 | 已用 IO | 28 个可编程 IO 中用了 18 个 | 全部避开八线 PSRAM 占用的 GPIO 33–37（这一点与 R8 相容） |
 
 **看门狗事实（决定 §6.3 方案 1 的形态）**：`CONFIG_ESP_TASK_WDT_PANIC=y`、超时 5 s、**只勾选 `CHECK_IDLE_TASK_CPU0`**（`..._CPU1` 未勾选）。所以 Core 0 上的 netTask 不让出会直接 PANIC 重启；而 Core 1 的主循环永不让出是安全的 —— 这正是现状能跑的原因。
@@ -614,10 +614,10 @@ WiFi.RSSI()      → rssi               NetworkConfig::FirmwareVersion → firmw
 裸板、无任何外接器件时的开发路径。`[env:sim]` 用 `SensorSimulator` 顶替两个传感器驱动，而且**只在 `SystemState` 的写入层**顶替 —— PID、阀门逻辑、显示、payload 全部仍是生产代码。
 
 ```bash
-pio run                                            # 生产镜像
-pio run -e sim                                     # 开发镜像
-pio run -e sim -t upload --upload-port COM22       # 烧录
-pio device monitor -p COM22                        # 看日志与 payload
+pio run -d firmware                                            # 生产镜像
+pio run -d firmware -e sim                                     # 开发镜像
+pio run -d firmware -e sim -t upload --upload-port COM22       # 烧录
+pio device monitor -d firmware -p COM22                        # 看日志与 payload
 ```
 
 | 项 | 生产 env | sim env |
@@ -668,7 +668,7 @@ pio device monitor -p COM22                        # 看日志与 payload
 - 交互：旋转编码器 + 按键 + 320×240 TFT
 - 设置持久化（手动保存，不频繁写 NVS）
 - 加热开关与传感器故障**解耦**：故障时只暂停输出，**开关保持 ON**
-- `pio run` SUCCESS
+- `pio run -d firmware` SUCCESS
 
 ### 7.2 已编码 / 已烧录 / 未联调
 
@@ -697,12 +697,12 @@ pio device monitor -p COM22                        # 看日志与 payload
 
 已由硬件证实（除上面 5 条）：
 
-- ✅ 凭据注入：`src/Secrets.h` + `src/ServerCaCert.h` 两个 gitignored 头文件，含空格的值也正确进入镜像（ELF 实测）
+- ✅ 凭据注入：`firmware/src/Secrets.h` + `firmware/src/ServerCaCert.h` 两个 gitignored 头文件，含空格的值也正确进入镜像（ELF 实测）
 - ✅ **端到端首次打通（2026-09-19）**：sim 构建 + 真凭据，烧录后串口为
   `[WIFI] Connected, RSSI -38 dBm` → **`[SIM] report -> HTTP 204` × 11**（WiFi + TLS + Bearer + device_id 匹配 + 载荷 schema 全通）
 - ✅ **重试策略现场跑了一次**（非计划内：中途真掉了一次链路）：`HTTP -1` → `[WIFI] Link lost` → `retrying in 5761 ms` → `11513 ms`，**递增退避、不加速重试** ✓
 - ✅ 栈落位：静态分配，`.bss` → 内部 DRAM，并由 `esp_ptr_internal() = 1` 打印验证
-- ✅ **模拟数据源**（§6.9）：`pio run -e sim` 在裸板上注入 8 阶段合成数据，payload 经服务器模型离线校验 **0 invalid**；并由此修掉 `nan` 载荷缺陷
+- ✅ **模拟数据源**（§6.9）：`pio run -d firmware -e sim` 在裸板上注入 8 阶段合成数据，payload 经服务器模型离线校验 **0 invalid**；并由此修掉 `nan` 载荷缺陷
 - ✅ 顺带量到一个真实数字：跑 TLS 期间 `heap_min` 掉到 **68,036 B**，距 40 KB 水印还有 ~28 KB 余量；不作报告用的 `heap_int` 在链路上时约 120 KB
 
 仍待完成（**2026-09-19 决定：全部留到真凭据端到端时一并做**，理由见下）：
@@ -729,9 +729,9 @@ pio device monitor -p COM22                        # 看日志与 payload
 | 优先级 | 项 | 归属 |
 |---|---|---|
 | ~~阻塞~~ | ~~并发模型裁决（§6.3）~~ | ✅ 2026-09-19 已裁决为方案 1 |
-| ~~高~~ | ~~固件联网模块编码 + 凭据注入~~ | ✅ 2026-09-19 已编码，`pio run` SUCCESS |
+| ~~高~~ | ~~固件联网模块编码 + 凭据注入~~ | ✅ 2026-09-19 已编码，`pio run -d firmware` SUCCESS |
 | 高 | ~~实机烧录~~ + 隔离性验收（拔网 / kill 服务器 / 不存在地址三种情形） | ✅ 烧录已完成（§7.2）；验收待做 |
-| 高 | 填真凭据并端到端联调（`secrets.ini` + `src/ServerCaCert.h`）—— **当前唯一阻塞** | 单片机端 |
+| 高 | 填真凭据并端到端联调（`secrets.ini` + `firmware/src/ServerCaCert.h`）—— **当前唯一阻塞** | 单片机端 |
 | 中 | 用 sim 构建 + 真 WiFi 凭据跑失败路径（连接超时 / 重试节奏 / `offline` 告警）—— **2026-09-19 决定：留到端到端时一并做** | 单片机端 |
 | 中 | 阀位隔离性验收：可先在 sim 构建里加 `SIM_BLOCK_MS` 确定性阻塞 + 测阀门实际开启时长（比断网法更强，尚未实现） | 单片机端 |
 | ~~中~~ | ~~决定是否切 8 MB 分区表~~ | ✅ 2026-09-19 已切（§6.7：余量 17% → 43%） |
@@ -777,7 +777,7 @@ pio device monitor -p COM22                        # 看日志与 payload
 | 分区表没有 `coredump` 分区 | 上电打印两次 `esp_core_dump_flash: No core dump partition found!`，崩溃拿不到回溯 | 选带 coredump 的表（`default_8MB.csv` 有 64 KB） |
 | 以为换分区表必须整片擦除 | —— | 实测 **不需要**：PlatformIO 上传时会写 `boot_app0.bin` 到 `0xE000` 覆盖 otadata（写入日志与回读均确认） |
 | `NAN` 经 `"%.2f"` 输出成 `nan` | 不是合法 JSON → 服务器拒掉**整条**样本，`sensor_fault` 告警永远触发不了 | NaN 输出 `null`，语义交给 `*_ok` 标志（§6.9） |
-| 非生产 env 只靠 `#if` 隔离源码 | `src/` 下所有 `.cpp` 都会被编译，生产也会编到模拟器 | 用 `build_src_filter` 把它从生产构建里**排除**（结构性隔离，不靠链接器 GC） |
+| 非生产 env 只靠 `#if` 隔离源码 | `firmware/src/` 下所有 `.cpp` 都会被编译，生产也会编到模拟器 | 用 `build_src_filter` 把它从生产构建里**排除**（结构性隔离，不靠链接器 GC） |
 | 在调试打印里按循环节拍输出 | 20 ms 一次 × 430 字节 → 每秒上万字节，日志淹没、netTask 长时间卡在 UART（每行 ~37 ms） | 调试打印也要按上报周期节流（实测：415 s / 42 条） |
 | 用 `${env.<名字>.<选项>}` 引用另一个 env | `InvalidProjectConfError: No section: 'env'` —— 正则把第一个点当分隔符 | 段名含冒号：`${env:adafruit_feather_esp32s3.build_flags}` |
 | 用 `-DSECRET_X=\"值\"` 注入带空格的凭据 | PlatformIO 的 flag 切分器按空格切开 → `missing terminating " character`，切出来的 `space\` 还被当成输入文件 | 凭据走 gitignored 头文件（§6.4）；从根上不要用 `-D` 携带不可控字符 |
@@ -808,4 +808,4 @@ pio device monitor -p COM22                        # 看日志与 payload
 | 2026-09-19 | 新增 §6.9：无传感器开发用的模拟数据源（`[env:sim]`，8 阶段故障注入，payload 离线契约校验 0 invalid），并修掉 `nan` 载荷缺陷。生产镜像不含模拟器源码（`build_src_filter` 排除）；生产 Flash 因此只 +28 B（来自 nan 修复），RAM 不变 |
 | 2026-09-19 | 决定：失败路径实测（超时/重试/`offline` 告警）与隔离性验收**留到真凭据端到端时一并做**，并在 §7.2 明确标注“超时值仅经源码审查、未经测量”。同时确认这类问题**不是安全项**：方案 1 下隔离性由分核保证，超时值只关乎活性与可观测性 |
 | 2026-09-19 | §6.4 补充“取凭据（全部只读）”步骤：两个文件的读取命令、`devices.json` 两种格式与 mtime 热重载、device_id 不匹配会 403、绝对不取 CA 私钥、建议给裸板单开 device_id |
-| 2026-09-19 | **凭据机制从 `-D flags` 改为 gitignored 头文件 `src/Secrets.h`**（同 `src/ServerCaCert.h`）。三次隔离实验证明 `-D` 路径承载不了含空格的 SSID（切分失败）、八进制转义会被吃掉、`#`/`;` 会被 INI 截断。`secrets.ini` / `secrets.example.ini` 退役。**端到端首次打通**：sim 构建 + 真凭据 → `HTTP 204 × 11`，并现场验证了递增退避重试（5.7 s → 11.5 s）。免 scratch 段已更新 |
+| 2026-09-19 | **凭据机制从 `-D flags` 改为 gitignored 头文件 `firmware/src/Secrets.h`**（同 `firmware/src/ServerCaCert.h`）。三次隔离实验证明 `-D` 路径承载不了含空格的 SSID（切分失败）、八进制转义会被吃掉、`#`/`;` 会被 INI 截断。`secrets.ini` / `secrets.example.ini` 退役。**端到端首次打通**：sim 构建 + 真凭据 → `HTTP 204 × 11`，并现场验证了递增退避重试（5.7 s → 11.5 s）。免 scratch 段已更新 |

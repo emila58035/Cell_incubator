@@ -28,7 +28,7 @@
 | 照明 LED 矩阵 | GPIO 38 | 16×16 WS2812，支持绿光、白光四方向及全白 |
 | 风扇 | GPIO 47 | 数字输出 |
 | 阀门 | GPIO 48 | 数字输出，三段 CO₂ 阈值逻辑 |
-| 显示 TFT ST7789 240×320 | MOSI=21, SCLK=40, CS=16, DC=17, BL=15 | 由 `src/User_Setup.h` + `build_flags` 强制加载；实测 sprite DMA 分配成功，面板实际点亮未验证 |
+| 显示 TFT ST7789 240×320 | MOSI=21, SCLK=40, CS=16, DC=17, BL=15 | 由 `firmware/src/User_Setup.h` + `build_flags` 强制加载；实测 sprite DMA 分配成功，面板实际点亮未验证 |
 | 旋转编码器 | A=41, B=42, 按钮=45, KO=46 | 去抖动 |
 | USB | CH340K (UART0, GPIO 43/44) + 原生 USB | 日志与监视走 CH340K（`COMxx`，每台机器不同）；原生 USB 仅用于固件下载 |
 
@@ -46,39 +46,42 @@
 | 显示 | TFT_eSPI，三列气候指标布局，精灵图 DMA 缓冲，面板实时脏标记驱动刷新 |
 | 输入 | 转旋钮移动焦点，按 KO 进入或退出编辑。编辑 `LIGHT` 时转动换图案，短按旋钮开关灯。编辑 `BRIGHT` 时每格调 5%，可通过 `SAVE SET` 保存 |
 | 设置持久化 | Preferences(NVS)，手动保存。magic+version+checksum(FNV-1a) |
-| 模拟数据源 | `pio run -e sim`：8 阶段故障注入，合成温度走真实 PID/显示/payload，用于无传感器开发。**绝不能烧到接执行器的板子上** |
+| 模拟数据源 | `pio run -d firmware -e sim`：8 阶段故障注入，合成温度走真实 PID/显示/payload，用于无传感器开发。**绝不能烧到接执行器的板子上** |
 
 ## 仓库布局
 
 ```
-src/             固件——14 个模块 + 4 个配置头（Config / NetworkConfig / User_Setup / Secrets*.example）
-server/          服务器端——FastAPI + SQLite + Nginx 反代 + 看板静态页 + 部署脚本（已上线）
-docs/            功能文档
-platformio.ini   构建配置（sht40_test 默认 / adafruit_feather_esp32s3 使用 AHT20 / sim 模拟）
-AGENTS.md        AI 编码代理的结构维护规则（自动注入会话）
+firmware/        单片机端：platformio.ini、src/、include/、lib/、test/
+server/          服务端：API、数据库、static/ 网页、tests/、deploy/
+camera/          相机端：通信客户端、采集适配、tests/、deploy/
+tools/           开发、调试和实验工具
+docs/            跨端方案、使用说明和接入文档
+AGENTS.md        AI 编码代理的结构维护规则
 ```
 
 ## 使用方法
 
 ### 构建
 
+以下命令从仓库根目录执行。VS Code / PlatformIO IDE 请打开 `firmware/`；固件入口见 [`firmware/README.md`](firmware/README.md)。本机 `pio` 不在 PATH，可将它替换为 `& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe'`。
+
 ```bash
 git clone https://github.com/emila58035/Cell_incubator.git
 cd Cell_incubator
-pio run                 # 默认 SHT40 生产固件
-pio run -e sim          # 模拟构建（含合成传感器，版本号 0.1.0-sim，绝不能烧到接执行器的板子）
+pio run -d firmware                 # 默认 SHT40 生产固件
+pio run -d firmware -e sim          # 模拟构建（含合成传感器，版本号 0.1.0-sim，绝不能烧到接执行器的板子）
 ```
 
-构建使用 PlatformIO Core >= 6.1.16，固定 pioarduino `51.03.07`（Arduino-ESP32 **3.0.7** 及配套 SDK/工具链）。WebSocket 客户端 **1.2.3** 源码已包含在 `lib/esp_websocket_client`，无需单独复制头文件或静态库。
+构建使用 PlatformIO Core >= 6.1.16，固定 pioarduino `51.03.07`（Arduino-ESP32 **3.0.7** 及配套 SDK/工具链）。WebSocket 客户端 **1.2.3** 源码已包含在 `firmware/lib/esp_websocket_client`，无需单独复制头文件或静态库。
 
-打包发送时保留 `platformio.ini`、`src`、`lib` 和根目录分区表 CSV；`.pio` 是构建缓存，无需打包。接收方首次编译需要联网下载依赖，并能访问 GitHub 发布下载地址。
+打包固件时保留整个 `firmware/` 中的源码、配置和本地库；排除 `firmware/.pio/` 构建缓存。当前分区表来自 PlatformIO 框架包，无需从仓库根目录复制 CSV。凭据文件需另行交接。接收方首次编译需要联网下载依赖，并能访问 GitHub 发布下载地址。
 
 ### 凭据文件（联网必需）
 
 两个凭据头文件被 `.gitignore` 排除，clone 后只有 `.example` 模板。缺了它们固件仍能编译（`NetworkConfig.h` 用 `__has_include` 条件包含，回落为空），但不会联网：
 
-1. 复制 `src/Secrets.h.example` → `src/Secrets.h`，填入 Wi-Fi SSID/密码、服务器 URL、设备 ID、设备 Token
-2. 复制 `src/ServerCaCert.h.example` → `src/ServerCaCert.h`，粘贴自签 CA 的**公钥**证书（从服务器取 `incubator-ca.pem`，位置见 `docs/REMOTE_ACCESS.md` §2.4；**私钥永不出服务器**）
+1. 复制 `firmware/src/Secrets.h.example` → `firmware/src/Secrets.h`，填入 Wi-Fi SSID/密码、服务器 URL、设备 ID、设备 Token
+2. 复制 `firmware/src/ServerCaCert.h.example` → `firmware/src/ServerCaCert.h`，粘贴自签 CA 的**公钥**证书（从服务器取 `incubator-ca.pem`，位置见 `docs/REMOTE_ACCESS.md` §2.4；**私钥永不出服务器**）
 
 详细步骤与值的来源见 `docs/ONBOARDING.md` §3。
 
@@ -91,7 +94,7 @@ pio run -e sim          # 模拟构建（含合成传感器，版本号 0.1.0-si
 platformio pkg exec --package tool-esptoolpy -- esptool.py --port <COM口> erase_flash
 
 # 烧录（COM 口号每台机器不同，本机开发机是 COM22）
-pio run -t upload --upload-port COM22
+pio run -d firmware -t upload --upload-port COM22
 
 # 只读探测（确认板子身份，不擦不写）
 platformio pkg exec --package tool-esptoolpy -- esptool.py --port COM22 flash_id
@@ -100,7 +103,7 @@ platformio pkg exec --package tool-esptoolpy -- esptool.py --port COM22 flash_id
 ### 查看日志
 
 ```bash
-pio device monitor -p COM22
+pio device monitor -d firmware -p COM22
 ```
 
 启动信息包括：`[BOOT]` 固件版本与 PSRAM 状态、`[SETTINGS]` NVS 加载结果、`[NET]` netTask 栈地址与 `internal=1`（栈在内部 RAM，未落 PSRAM）。
@@ -109,7 +112,7 @@ pio device monitor -p COM22
 
 ### 登录看板
 
-浏览器打开服务器的 HTTPS 地址（具体地址见 `docs/REMOTE_ACCESS.md` §2.1），Basic Auth 弹窗输入看板密码即可。看板显示最近一次上报的温湿度/CO₂/加热占空比/设备在线状态；数据为空时说明尚无设备上报——确认设备端的 `src/Secrets.h` 已填且串口日志显示 `[NET]` 上报成功。
+浏览器打开服务器的 HTTPS 地址（具体地址见 `docs/REMOTE_ACCESS.md` §2.1），Basic Auth 弹窗输入看板密码即可。看板显示最近一次上报的温湿度/CO₂/加热占空比/设备在线状态；数据为空时说明尚无设备上报——确认设备端的 `firmware/src/Secrets.h` 已填且串口日志显示 `[NET]` 上报成功。
 
 看板密码重置方法见 `docs/REMOTE_ACCESS.md` §4.9；设备 Token 的格式与存储位置见同文档 §2.4。
 
@@ -127,4 +130,4 @@ pio device monitor -p COM22
 | Flash 占用 | 1,123,477 B / 2,097,152 B（**53.6%**，8 MB 分区表，app 槽 2048 KB） |
 | 温控本体（不接联网模块） | RAM 12.1% / Flash 33.1% |
 | 凭据为空时 | 编译期折叠掉请求路径会使占用**低估约 35 KB**；真凭据下实际约 **56–57%** |
-| `pio run -e sim` | 额外包含 SensorSimulator，构建结果同上 |
+| `pio run -d firmware -e sim` | 额外包含 SensorSimulator，构建结果同上 |

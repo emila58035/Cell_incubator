@@ -4,7 +4,7 @@
 
 ```powershell
 New-Item -ItemType Directory -Force -Path tmp/valve-controller | Out-Null
-g++ -std=c++11 -Wall -Wextra -Werror -I test/valve_controller/stubs -I src test/valve_controller/test_valve_controller.cpp src/ValveController.cpp src/SystemState.cpp -o tmp/valve-controller/test.exe
+g++ -std=c++11 -Wall -Wextra -Werror -I firmware/test/valve_controller/stubs -I firmware/src firmware/test/valve_controller/test_valve_controller.cpp firmware/src/ValveController.cpp firmware/src/SystemState.cpp -o tmp/valve-controller/test.exe
 if ($LASTEXITCODE -eq 0) { & ./tmp/valve-controller/test.exe }
 ```
 

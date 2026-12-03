@@ -13,7 +13,7 @@
 
 ## 初始参数与限制
 
-参数位于 `src/Config.h`。初版使用如下剂量估计：
+参数位于 `firmware/src/Config.h`。初版使用如下剂量估计：
 
 ```text
 预计增量 ppm = 25 × max(开阀时长 ms - 35, 0)

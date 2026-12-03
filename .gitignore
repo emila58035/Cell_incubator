@@ -13,7 +13,13 @@ __pycache__/
 # Written before the firmware networking work starts so that an accidental
 # `git add -A` cannot pick a real credential up.
 # secrets.ini is retired (its -D flag path cannot carry a space, see
-# platformio.ini) but stays ignored in case one is still lying around.
+# firmware/platformio.ini) but stays ignored in case one is still lying around.
 secrets.ini
-src/Secrets.h
-src/ServerCaCert.h
+firmware/src/Secrets.h
+firmware/src/ServerCaCert.h
+
+# PlatformIO IDE files generated when opening firmware/ directly.
+firmware/.vscode/.browse.c_cpp.db*
+firmware/.vscode/c_cpp_properties.json
+firmware/.vscode/launch.json
+firmware/.vscode/ipch

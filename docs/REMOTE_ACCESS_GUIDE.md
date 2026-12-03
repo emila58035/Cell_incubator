@@ -68,8 +68,8 @@
 
 | 文件 | 填什么 | 从哪取 |
 |---|---|---|
-| `src/Secrets.h` | WiFi SSID / 密码、服务器 URL、`device_id`、设备 Token | Token 在服务器的 `/etc/incubator/devices.json` |
-| `src/ServerCaCert.h` | 服务器 CA **公钥**证书（整段 PEM） | `/etc/incubator/certs/incubator-ca.pem` |
+| `firmware/src/Secrets.h` | WiFi SSID / 密码、服务器 URL、`device_id`、设备 Token | Token 在服务器的 `/etc/incubator/devices.json` |
+| `firmware/src/ServerCaCert.h` | 服务器 CA **公钥**证书（整段 PEM） | `/etc/incubator/certs/incubator-ca.pem` |
 
 ```bash
 # 服务器上，两条只读命令
@@ -88,8 +88,8 @@ sudo cat /etc/incubator/certs/incubator-ca.pem  # 取 CA 公钥证书
 烧录：
 
 ```bash
-pio run -t upload --upload-port COM22          # 生产固件
-pio run -e sim -t upload --upload-port COM22   # 开发固件（无传感器时用，见 §5）
+pio run -d firmware -t upload --upload-port COM22          # 生产固件
+pio run -d firmware -e sim -t upload --upload-port COM22   # 开发固件（无传感器时用，见 §5）
 ```
 
 ### 3.2 日常
@@ -106,10 +106,10 @@ pio run -e sim -t upload --upload-port COM22   # 开发固件（无传感器时�
 ### 4.1 唯一能看到「设备在想什么」的地方：串口日志
 
 ```bash
-pio device monitor -p COM22
+pio device monitor -d firmware -p COM22
 ```
 
-- **COM22** = 板上的 CH340K（接 UART0）。日志与 `Serial.print` 全在这里，115200，已在 `platformio.ini` 里设好。
+- **COM22** = 板上的 CH340K（接 UART0）。日志与 `Serial.print` 全在这里，115200，已在 `firmware/platformio.ini` 里设好。
 - 板子的**原生 USB** 那一路只用于 JTAG/调试，**看不到日志**，而且每次复位会换 COM 号 —— 不要用它看日志。
 - 端口号可能变（换 USB 口/换电脑）：用 `platformio device list` 确认，或不带 `-p` 让 PlatformIO 自己挑。
 
@@ -118,7 +118,7 @@ pio device monitor -p COM22
 | 日志 | 含义 | 处理 |
 |---|---|---|
 | `[BOOT] ESP32-S3 … flash 8388608 B, psram 0 B` | 启动自检：8 MB flash 正常；PSRAM 当前未启用（§7） | 正常 |
-| `[WIFI] No SSID configured (src/Secrets.h missing or empty)` | 凭据没生效 | 检查 `src/Secrets.h` 是否存在、是否填了值、是否放在 `src/` 下 |
+| `[WIFI] No SSID configured (src/Secrets.h missing or empty)` | 凭据没生效 | 检查 `firmware/src/Secrets.h` 是否存在、是否填了值、是否放在 `firmware/src/` 下 |
 | `[WIFI] Connecting to "…"` → `Connected, RSSI -38 dBm` | 关联成功 | 正常。RSSI 越接近 0 越好，低于 -80 偏弱 |
 | `[WIFI] Link lost` + `Attempt failed; retrying in N ms` | 链路掉了，正在退避重连 | **N 递增（5 s → 10 s → … 60 s 封顶）是设计**，不是卡死 |
 | `[NET] Report failed with -1` | 连不上服务器（TCP/TLS 任一步） | 查网络与 URL；服务器侧看 `journalctl -u incubator-api` |
@@ -147,8 +147,8 @@ curl -u <用户名>:<密码> http://127.0.0.1:8000/healthz   # 服务是否活�
 裸板、没有探头时用**模拟构建**：
 
 ```bash
-pio run -e sim -t upload --upload-port COM22     # 烧开发固件
-pio run -t upload --upload-port COM22            # 回到生产固件
+pio run -d firmware -e sim -t upload --upload-port COM22     # 烧开发固件
+pio run -d firmware -t upload --upload-port COM22            # 回到生产固件
 ```
 
 - 它**只顶替传感器**：PID、阀门逻辑、显示、上报载荷全部是生产代码。合成数据走 **8 个阶段、400 s 一轮**循环，包含传感器故障、CO₂ 离线/读数不可信、湿度故障等**故障注入**，用来验证看板与告警链路。
@@ -165,11 +165,11 @@ pio run -t upload --upload-port COM22            # 回到生产固件
 
 | 事项 | 做法 |
 |---|---|
-| 凭据放哪 | 只在 `src/Secrets.h` 与 `src/ServerCaCert.h`（都被 git 忽略），仓库里只有 `.example` 模板 |
-| 确认没被跟踪 | `git check-ignore -v src/Secrets.h src/ServerCaCert.h` |
+| 凭据放哪 | 只在 `firmware/src/Secrets.h` 与 `firmware/src/ServerCaCert.h`（都被 git 忽略），仓库里只有 `.example` 模板 |
+| 确认没被跟踪 | `git check-ignore -v firmware/src/Secrets.h firmware/src/ServerCaCert.h` |
 | 凭据为什么不用 ini/`-D` | 那条路承载不了含空格的 SSID，八进制转义会被吃掉、`#`/`;` 会被截断（三次实测，见 `REMOTE_ACCESS.md` §6.4） |
 | CA 私钥 | `incubator-ca.key` 只留在服务器并离线备份，**永不进固件、永不进仓库** |
-| 轮换设备 Token | 编辑服务器的 `/etc/incubator/devices.json`（服务**按 mtime 自动重载，无需重启**）；新 token 用 `openssl rand -hex 32`；改完 `src/Secrets.h` 重烧 |
+| 轮换设备 Token | 编辑服务器的 `/etc/incubator/devices.json`（服务**按 mtime 自动重载，无需重启**）；新 token 用 `openssl rand -hex 32`；改完 `firmware/src/Secrets.h` 重烧 |
 | 换看板密码 | `REMOTE_ACCESS.md` §4.9 |
 | 公网暴露面 | 只有 443；FastAPI 只绑 `127.0.0.1`；`/docs` 已关闭；上报端点 Bearer + 限流（20 r/m，body ≤ 4 KB） |
 | 服务器上还有别的服务 | 本项目只新增一个 Nginx 配置文件。**不要动 80 端口的 OTA、VNC 与面板**（见 `REMOTE_ACCESS.md` §2.1） |
@@ -198,10 +198,10 @@ pio run -t upload --upload-port COM22            # 回到生产固件
 | 我要… | 命令 / 地址 |
 |---|---|
 | 看看板 | `https://175.24.182.190/`（Basic Auth） |
-| 看设备日志 | `pio device monitor -p COM22` |
-| 烧生产固件 | `pio run -t upload --upload-port COM22` |
-| 烧开发固件（无传感器） | `pio run -e sim -t upload --upload-port COM22` |
-| 确认凭据文件被忽略 | `git check-ignore -v src/Secrets.h src/ServerCaCert.h` |
+| 看设备日志 | `pio device monitor -d firmware -p COM22` |
+| 烧生产固件 | `pio run -d firmware -t upload --upload-port COM22` |
+| 烧开发固件（无传感器） | `pio run -d firmware -e sim -t upload --upload-port COM22` |
+| 确认凭据文件被忽略 | `git check-ignore -v firmware/src/Secrets.h firmware/src/ServerCaCert.h` |
 | 改设备显示名 | 服务器上编辑 `/etc/incubator/devices.json`（热重载，无需重启） |
 | 查最新样本 | 服务器 sqlite 查询（§4.3） |
 | 看服务日志 | `journalctl -u incubator-api -f` |

@@ -15,9 +15,9 @@
 | 项 | 说明 |
 |---|---|
 | Git | 命令行或任意客户端 |
-| VS Code + PlatformIO IDE 扩展 | 仓库自带的 `.vscode/extensions.json` 在打开时会提示安装 |
+| VS Code + PlatformIO IDE 扩展 | 仓库自带的 `firmware/.vscode/extensions.json` 在打开 `firmware/` 时会提示安装 |
 | clone | `git clone https://github.com/emila58035/Cell_incubator.git` |
-| 首次构建 | `pio run` 会从 GitHub 拉取钉住的 `arduino-esp32 3.0.7` 与 `esp32-arduino-libs`，中国大陆直连常超时，需自备可用网络 |
+| 首次构建 | `pio run -d firmware` 会从 GitHub 拉取钉住的 `arduino-esp32 3.0.7` 与 `esp32-arduino-libs`，中国大陆直连常超时，需自备可用网络 |
 | 行尾 | `.gitattributes` 强制 LF / UTF-8 无 BOM，不要改 `core.autocrlf` |
 
 ## 3. 拿不到的三个文件（必须带外传）
@@ -26,8 +26,8 @@
 
 | 文件 | 内容 | 怎么拿到 |
 |---|---|---|
-| `src/Secrets.h` | Wi-Fi SSID/密码、服务器 URL、设备 ID、设备 Token | 由所有者通过仓库外渠道发给你，不要写进 issue / PR / 提交消息 |
-| `src/ServerCaCert.h` | 自签 CA 的**公钥**证书 | 取服务器上的 `incubator-ca.pem`（位置见 `docs/REMOTE_ACCESS.md` §2.4）；**私钥永不出服务器** |
+| `firmware/src/Secrets.h` | Wi-Fi SSID/密码、服务器 URL、设备 ID、设备 Token | 由所有者通过仓库外渠道发给你，不要写进 issue / PR / 提交消息 |
+| `firmware/src/ServerCaCert.h` | 自签 CA 的**公钥**证书 | 取服务器上的 `incubator-ca.pem`（位置见 `docs/REMOTE_ACCESS.md` §2.4）；**私钥永不出服务器** |
 | 看板 Basic Auth 密码 | 浏览器看数据用 | 所有者单独给 |
 
 设备 Token 存于服务器 `/etc/incubator/devices.json`，格式见 `docs/REMOTE_ACCESS.md` §2.4。
@@ -35,15 +35,15 @@
 ## 4. 首次烧录
 
 - **必须擦除整片 flash**：分区表已换成 8 MB，残留的 `otadata` 会指向旧槽。
-- `pio run -t upload --upload-port <COM口>`（COM 口每台机器不同）
-- **`pio run -e sim` 绝不能烧到接了加热/阀门的板子上**：模拟器喂合成温度，PID 驱动真实输出。
+- `pio run -d firmware -t upload --upload-port <COM口>`（COM 口每台机器不同）
+- **`pio run -d firmware -e sim` 绝不能烧到接了加热/阀门的板子上**：模拟器喂合成温度，PID 驱动真实输出。
 - 更多细节见 `README.md` 的“使用方法”一节。
 
 ## 5. 协作约定
 
-- **一个提交一个主题**；动了 `src/` 必须 `pio run` 通过再提交（改过 `src/` 建议两个 env 都编）。
+- **一个提交一个主题**；动了 `firmware/src/` 必须 `pio run -d firmware` 通过再提交（改过 `firmware/src/` 建议两个 env 都编）。
 - 结构规则见 `AGENTS.md`——若你用 AI 编码工具，它会被自动注入。
-- 服务器 IP / 域名 / Nginx 路径**只允许出现在 `docs/`**；写进 `src/` 或顶层文件就是错误。
+- 服务器 IP / 域名 / Nginx 路径**只允许出现在 `docs/`**；写进 `firmware/src/` 或顶层文件就是错误。
 - 凭据永不进仓库、不出现提交消息或 issue。
 - **不 force-push、不改写已推送的历史**；确需改写先说明并取得同意。
 

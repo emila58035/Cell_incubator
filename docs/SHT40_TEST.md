@@ -12,7 +12,7 @@
 | SCL | GPIO2 |
 
 按模块标注核对针脚顺序。默认地址为 `0x44`；若模块地址不同，修改
-`src/Config.h` 的 `Sht40Address`。
+`firmware/src/Config.h` 的 `Sht40Address`。
 
 每秒以高精度模式读取一次，内部加热器关闭。沿用现有温度范围和跳变限制，
 读数通过 `SystemState` 提供给温控、显示和遥测。
@@ -23,9 +23,9 @@
 在项目根目录使用 PowerShell 执行：
 
 ```powershell
-& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' run
-& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' run -t upload
-& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' device monitor -b 115200
+& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' run -d firmware
+& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' run -d firmware -t upload
+& 'C:\Users\Emila_58035\.platformio\penv\Scripts\platformio.exe' device monitor -d firmware -b 115200
 ```
 
 恢复 AHT20 时，在编译和烧录命令中加上 `-e adafruit_feather_esp32s3`。
